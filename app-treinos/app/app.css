@@ -38,8 +38,15 @@ p{margin:0;text-wrap:pretty}
 .stack{display:flex;flex-direction:column;gap:10px}
 .loading{padding:40px 0;text-align:center}
 
+/* Abas lado a lado: deslizar para os lados troca de aba. Sem desfoque dentro delas, para o deslize ser liso. */
+body.paged{overflow:hidden}
+body.paged #app{position:fixed;inset:0}
+.pager{display:flex;height:100%;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;scrollbar-width:none}
+.pager::-webkit-scrollbar{display:none}
+.tabpage{flex:0 0 100%;min-width:0;height:100%;overflow-y:auto;overflow-x:hidden;scroll-snap-align:start;scroll-snap-stop:always;overscroll-behavior-y:contain}
+
 /* Três camadas: painel, cartão ativo, folha */
-.panel{background:var(--glass);border:1px solid var(--line);border-radius:20px;padding:16px;-webkit-backdrop-filter:blur(16px) saturate(1.3);backdrop-filter:blur(16px) saturate(1.3)}
+.panel{background:var(--glass);border:1px solid var(--line);border-radius:20px;padding:16px}
 .active-card{background:var(--raised);border:1px solid var(--line);border-radius:20px;padding:16px;box-shadow:0 14px 36px rgba(0,0,0,.28)}
 .note{border-radius:14px;padding:12px 14px;background:var(--raised);border-left:4px solid var(--warn);font-size:14px}
 .note .actions{margin-top:8px}
@@ -132,7 +139,7 @@ textarea{font:12.5px/1.4 ui-monospace,monospace;min-height:140px}
 .wk-bar{height:6px;border-radius:9px;background:var(--glass-2);overflow:hidden}
 .wk-bar span{display:block;height:100%;background:var(--ok);transform-origin:left;transition:transform 250ms var(--out)}
 .segmented{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;border-radius:14px;background:var(--raised);border:1px solid var(--line)}
-.segmented .btn{min-height:40px;padding:6px 12px;font-size:14px;border-color:transparent;background:transparent;border-radius:11px}
+.segmented .btn{min-height:44px;padding:6px 12px;font-size:14px;border-color:transparent;background:transparent;border-radius:11px}
 .segmented .btn.on{background:var(--ink);color:var(--action-ink)}
 .ex-card{display:flex;flex-direction:column;gap:8px;scroll-margin-top:calc(128px + env(safe-area-inset-top))}
 .ex-card.finished:not(.current){opacity:.78}
@@ -186,7 +193,7 @@ details[open]>summary::after{transform:rotate(225deg)}
   .sheet{transform:none!important}
 }
 @media (prefers-reduced-transparency:reduce){
-  .panel,.tabs>div{background:var(--solid);-webkit-backdrop-filter:none;backdrop-filter:none}
+  .panel,.stepper,.tabs>div{background:var(--solid);-webkit-backdrop-filter:none;backdrop-filter:none}
   .active-card,.note{background:#0A2633}
 }
 
@@ -218,4 +225,6 @@ table.data th:last-child,table.data td:last-child{text-align:right}
 .prefs dt{color:var(--ink-2)}
 .prefs dd{margin:0;font-weight:600;text-align:right}
 .danger-zone{margin-top:24px}
+.edit-row{display:flex;justify-content:flex-end;padding-bottom:4px}
+.more{margin-top:-6px;text-align:center}
 .sheet>.row .btn.quiet{border-color:transparent}

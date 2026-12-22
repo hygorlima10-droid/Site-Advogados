@@ -20,28 +20,88 @@
   const blankProfile = () => ({ goal1: '', goal2: '', exp: '', intensity: 'moderada', days: 3, minutes: 50, cardio: 15, split: 'auto', equip: 'completa', spare: [], priority: [], avoid: [], deficit: false, superset: true, methods: true, steps: { maq: 5, cabo: 2.5, halter: 2, barra: 2.5 } });
   const newOnboarding = (step, profile) => ({ step, adult: false, answers: {}, cleared: false, screened: null, profile: Object.assign(blankProfile(), profile ? copy(profile) : {}) });
 
+  // ---------- abas com deslize ----------
+  // Uma moldura fixa com uma página por aba, cada uma com a própria rolagem.
+  const VIEWS = { hoje: V.today, fichas: V.plans, evolucao: V.progress, voce: V.you };
+  let pager = null, settle = 0, others = 0, tapped = null;
+  const paged = () => !!pager && pager.isConnected;
+  const pageOf = tab => pager.querySelector(`[data-tab="${tab}"]`);
+  const banner = () => S.mode === 'local' ? '<div class="note">Seus dados estão salvos só neste navegador.</div>' : '';
+  // O endereço é trocado sem criar um passo no "voltar" do navegador.
+  const setHash = () => { try { history.replaceState(history.state, '', '#' + S.tab); } catch (e) { /* endereço fixo */ } };
+  const paint = tab => { pageOf(tab).innerHTML = `<div class="page">${VIEWS[tab](S)}${tab === 'hoje' ? banner() : ''}</div>`; };
+  const setInert = () => { if (paged()) TABS.forEach(t => { pageOf(t).inert = t !== S.tab; }); };
+  function markTab() {
+    $app.querySelectorAll('.tabs a').forEach(a => a.getAttribute('href') === '#' + S.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  }
+  function arrive(tab) { S.tab = tab; markTab(); setHash(); }
+  function buildPager() {
+    document.body.classList.add('paged');
+    window.scrollTo(0, 0);
+    $app.innerHTML = `<main id="main" class="pager">${TABS.map(t => `<section class="tabpage" data-tab="${t}"></section>`).join('')}</main>${V.tabs(S.tab)}`;
+    pager = $app.querySelector('.pager');
+    TABS.forEach(paint);
+    pager.scrollLeft = TABS.indexOf(S.tab) * pager.clientWidth;
+    pager.addEventListener('scroll', () => {
+      const at = pager.scrollLeft / pager.clientWidth;
+      // Numa troca por toque no menu, as abas do caminho não contam.
+      if (tapped !== null) { if (Math.abs(at - tapped) * pager.clientWidth < 2) tapped = null; }
+      else if (TABS[Math.round(at)] && TABS[Math.round(at)] !== S.tab) arrive(TABS[Math.round(at)]);
+      clearTimeout(settle);
+      settle = setTimeout(setInert, 140);
+    }, { passive: true });
+    ['pointerdown', 'touchstart', 'wheel'].forEach(t => pager.addEventListener(t, () => { tapped = null; }, { passive: true }));
+    setInert(); markTab(); setHash();
+  }
+  function go(tab) {
+    if (!paged()) { S.tab = tab; setHash(); return render({ top: true }); }
+    const smooth = window.Motion.reduced() ? 'auto' : 'smooth';
+    if (tab === S.tab) return pageOf(tab).scrollTo({ top: 0, behavior: smooth });
+    TABS.forEach(t => { pageOf(t).inert = false; });
+    tapped = TABS.indexOf(tab);
+    arrive(tab);
+    pager.scrollTo({ left: tapped * pager.clientWidth, behavior: smooth });
+    clearTimeout(settle);
+    settle = setTimeout(setInert, 500);
+  }
+  function seeing(el) {
+    const page = paged() && el.closest('.tabpage');
+    if (page && page.dataset.tab !== S.tab) arrive(page.dataset.tab);
+  }
+  window.addEventListener('resize', () => { if (paged()) pager.scrollLeft = TABS.indexOf(S.tab) * pager.clientWidth; });
+
   // ---------- render ----------
   function render(opts = {}) {
     if (!S.ready) return;
     // Mantém abertos os treinos que estavam abertos na aba Ficha.
     $app.querySelectorAll('details[data-open]').forEach(d => d.open ? S.open.add(d.dataset.open) : S.open.delete(d.dataset.open));
     const active = document.activeElement, key = active && active.dataset ? active.dataset.k : null;
-    let html, nav = '';
+    let html = null;
     if (S.preview) html = V.preview(S);
     else if (S.onb) html = V.onboarding(S);
     else if (S.stale && S.active) html = V.stale(S);
     else if (S.inWorkout && S.active) html = V.workout(S);
-    else {
-      html = ({ hoje: V.today, fichas: V.plans, evolucao: V.progress, voce: V.you })[S.tab](S);
-      nav = S.mode === 'offline' ? '' : V.tabs(S.tab);
+    else if (S.mode === 'offline') html = `<div class="note">Sem conexão. Dá para terminar o treino: ele fica neste aparelho e vai para a sua conta depois. ${btn('reconnect', 'Tentar conectar', 'small')}</div>${VIEWS[S.tab](S)}`;
+    let scope = $app;
+    if (html !== null) {
+      pager = null;
+      document.body.classList.remove('paged');
+      $app.innerHTML = `<main id="main" class="page full">${html}</main>`;
+      if (opts.top) window.scrollTo(0, 0);
+    } else {
+      if (!paged()) buildPager();
+      else {
+        paint(S.tab);
+        // As outras abas são refeitas logo depois, para o deslize mostrar dados atuais.
+        clearTimeout(others);
+        others = setTimeout(() => { if (paged()) TABS.forEach(t => { if (t !== S.tab) paint(t); }); }, 60);
+      }
+      scope = pageOf(S.tab);
+      if (opts.top) scope.scrollTop = 0;
     }
-    const banner = S.mode === 'local' && !S.onb && !S.preview && S.tab === 'hoje' && !S.inWorkout ? '<div class="note">Seus dados estão salvos só neste navegador.</div>' : '';
-    const off = S.mode === 'offline' && !S.inWorkout ? `<div class="note">Sem conexão. Dá para terminar o treino: ele fica neste aparelho e vai para a sua conta depois. ${btn('reconnect', 'Tentar conectar', 'small')}</div>` : '';
-    $app.innerHTML = `<main id="main" class="page ${nav ? '' : 'full'}">${off}${html}${banner}</main>${nav}`;
-    if (opts.top) window.scrollTo(0, 0);
-    const same = key && !opts.top ? $app.querySelector(`[data-k="${CSS.escape(key)}"]`) : null;
+    const same = key && !opts.top ? scope.querySelector(`[data-k="${CSS.escape(key)}"]`) : null;
     if (same && !same.disabled) same.focus({ preventScroll: true });
-    else if (opts.top || key) { const h = $app.querySelector('h1'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } }
+    else if (opts.top || key) { const h = scope.querySelector('h1'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } }
     drawTimer();
   }
 
@@ -185,12 +245,20 @@
 
   // Na visão do treino inteiro, rola até o exercício atual em vez de voltar ao topo.
   function showCurrent() {
-    if (S.active.view === 'focus') return render({ top: true });
+    if (S.active.view === 'focus') { render({ top: true }); return clearRest(); }
     render();
     const card = $app.querySelector('.ex-card.current');
     if (!card) return;
     card.scrollIntoView({ block: 'start' });
     card.querySelector('.ex-title').focus({ preventScroll: true });
+    clearRest();
+  }
+  // Com o descanso rodando, rola o suficiente para "Concluir série" ficar acima do cronômetro.
+  function clearRest() {
+    const bar = $app.querySelector('.timer'), log = $app.querySelector('[data-act="log"]');
+    if (!bar || !log) return;
+    const over = log.getBoundingClientRect().bottom + 8 - bar.getBoundingClientRect().top;
+    if (over > 0) window.scrollBy(0, over);
   }
   function goTo(i) {
     const a = S.active;
@@ -286,7 +354,7 @@
       if (nx >= 0) { toast(ex.name + ' concluído.'); return goTo(nx); }
       a.restEndsAt = 0;
     }
-    prepare(); saveDraft(); render();
+    prepare(); saveDraft(); render(); clearRest();
   }
   function showForm() {
     render();
@@ -361,10 +429,10 @@
     S.sessions = S.sessions.filter(s => s.id !== session.id).concat(session);
     const after = E.weekStats(S.sessions, S.plan.days), best = E.records([session]);
     const prs = Object.keys(best).filter(id => oldBest[id] && (best[id].w > oldBest[id].w || (best[id].w === oldBest[id].w && best[id].r > oldBest[id].r)));
-    S.active = null; S.inWorkout = false; S.tab = 'hoje'; location.hash = 'hoje';
+    S.active = null; S.inWorkout = false; S.tab = 'hoje'; setHash();
     render({ top: true });
     const sum = [session.durationMin ? 'Duração: ' + session.durationMin + ' min.' : '', session.partial ? 'Salvo como incompleto (' + p.pct + '% das séries).' : ''].join(' ').trim();
-    const lines = `${sum ? '<p>' + sum + '</p>' : ''}${S.mode === 'offline' ? '<div class="note">Salvo neste aparelho. Vai para a sua conta quando o app abrir com conexão.</div>' : ''}${after.plates > before.plates ? V.barbell(after.plates) + '<div class="note ok"><b>Semana cumprida.</b> Uma anilha nova entrou na sua barra.</div>' : `<p>${after.done} de ${after.goal} treinos nesta semana.</p>`}
+    const lines = `${sum ? '<p>' + sum + '</p>' : ''}${S.mode === 'offline' ? '<div class="note">Salvo neste aparelho. Vai para a sua conta quando o app abrir com conexão.</div>' : ''}${after.plates > before.plates ? V.barbell(after.plates) + '<div class="note ok"><b>Semana cumprida.</b> ' + (after.plates % 6 === 0 ? 'Barra completa, com seis anilhas.' : after.plates > 6 && after.plates % 6 === 1 ? 'Você começou uma barra nova; as anteriores continuam contadas.' : 'Uma anilha nova entrou na sua barra.') + '</div>' : `<p>${after.done} de ${after.goal} treinos nesta semana.</p>`}
       ${prs.length ? `<div class="panel"><h3>Recordes de hoje</h3><ul class="list">${prs.map(id => `<li>${esc(X.BY_ID[id].name)}: ${best[id].w ? V.nf.format(best[id].w) + ' kg × ' : ''}${best[id].r}</li>`).join('')}</ul></div>` : ''}
       ${session.cardioMin ? '' : S.plan.cardio ? '<p class="muted">Se ainda der, o cardio conta a favor.</p>' : ''}`;
     openSheet('Treino salvo', lines);
@@ -447,7 +515,7 @@
       S.profile = profile; S.plan = plan; S.onb = null; S.preview = null;
       const ids = new Set(sessions.map(s => s.id));
       S.sessions = S.sessions.filter(s => !ids.has(s.id)).concat(sessions);
-      location.hash = 'hoje'; S.tab = 'hoje'; render({ top: true });
+      S.tab = 'hoje'; setHash(); render({ top: true });
       toast('Restaurando…', null, null, 0);
       let ok = true;
       ok = (await Store.saveProfile(profile)) !== false && ok;
@@ -484,7 +552,7 @@
       S.profile = S.preview.profile; S.plan = S.preview.plan;
       S.preview = null; S.onb = null; S.pick = null; S.editW = null; S.dismissed.clear();
       persistProfile(); persistPlan();
-      S.tab = 'hoje'; location.hash = 'hoje'; render({ top: true });
+      S.tab = 'hoje'; setHash(); render({ top: true });
     },
     'plan-adjust': () => { S.preview = null; S.onb.step = 'goal'; render({ top: true }); },
     'new-plan': () => {
@@ -496,8 +564,19 @@
     },
     // 7. ciclo novo: troca o que estagnou
     'new-cycle': () => actions['new-plan'](),
-    later: el => { S.dismissed.add(el.dataset.ex); render(); },
-    'edit-w': el => { const i = Number(el.dataset.w); S.editW = S.editW === i ? null : i; render(); },
+    later: el => {
+      const snooze = S.plan.snooze || (S.plan.snooze = { stall: null, ease: 0 });
+      if (el.dataset.ex === '_plan') snooze.stall = E.addDays(E.today(), 14);
+      else snooze.ease = E.cycleInfo(S.plan, S.sessions).n;
+      persistPlan(); render();
+    },
+    // O botão fica no mesmo lugar da tela, mesmo com a lista mudando de tamanho.
+    'edit-w': el => {
+      const i = Number(el.dataset.w), top = el.getBoundingClientRect().top;
+      S.editW = S.editW === i ? null : i; render();
+      const now = paged() && pageOf(S.tab).querySelector(`[data-k="edit-wdata-w=${i}"]`);
+      if (now) pageOf(S.tab).scrollTop += now.getBoundingClientRect().top - top;
+    },
     'repeat-cycle': () => {
       S.plan.cycle = { n: E.cycleInfo(S.plan, S.sessions).n + 1, start: E.today() };
       persistPlan(); render({ top: true }); toast('Novo ciclo iniciado com a mesma ficha.');
@@ -608,7 +687,7 @@
     'deload-end': () => { S.plan.deloadUntil = null; persistPlan(); render(); },
     dismiss: el => { S.dismissed.add(el.dataset.ex); S.plan.ack[el.dataset.ex] = E.today(); persistPlan(); render(); },
 
-    'go-today': () => { location.hash = 'hoje'; },
+    'go-today': () => go('hoje'),
     more: () => { S.historyCount += 20; render(); },
     'all-records': () => { S.allRecords = true; render(); },
     exercise: el => {
@@ -634,11 +713,13 @@
       try { ok = await Store.deleteAll(S.sessions); } catch (e) { ok = false; }
       if (!ok) return saveError();
       Object.assign(S, { profile: null, plan: null, sessions: [], active: null, inWorkout: false, tab: 'hoje', onb: newOnboarding('welcome') });
-      $toast.hidden = true; location.hash = 'hoje'; render({ top: true });
+      $toast.hidden = true; setHash(); render({ top: true });
     })
   };
 
   document.addEventListener('click', ev => {
+    const link = ev.target.closest('.tabs a');
+    if (link) { ev.preventDefault(); return go(link.getAttribute('href').slice(1)); }
     const el = ev.target.closest('[data-act]');
     if (!el || el.disabled) return;
     const act = el.dataset.act;
@@ -646,6 +727,7 @@
     if (act === 'sheet-close') return closeSheet();
     if (act === 'sheet-bg') { if (ev.target === el) closeSheet(); return; }
     if ($sheet.contains(el)) { if (sheetHandler) sheetHandler(act, el); return; }
+    seeing(el);
     if (actions[act]) actions[act](el);
   });
 
@@ -683,6 +765,7 @@
   document.addEventListener('input', ev => { if (ev.target.name === 'w' || ev.target.name === 'r') onField(ev.target); });
   document.addEventListener('change', ev => {
     const el = ev.target;
+    if (!$sheet.contains(el)) seeing(el);
     if (el.dataset.change === 'import') { if (el.files[0]) importData(el.files[0]); el.value = ''; return; }
     if (el.dataset.change === 'chart') { S.chartEx = el.value; S.chartPoint = null; render(); return; }
     if (el.dataset.change === 'methods') { S.profile.methods = el.checked; persistProfile(); toast('Salvo. Vale a partir do próximo treino.'); return; }
@@ -707,6 +790,7 @@
   window.addEventListener('hashchange', () => {
     const h = location.hash.slice(1);
     if (!TABS.includes(h) || (h === S.tab && !S.inWorkout)) return;
+    if (paged()) return go(h);
     S.tab = h; S.inWorkout = false; render({ top: true });
   });
 

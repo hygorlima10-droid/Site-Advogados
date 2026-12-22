@@ -962,6 +962,8 @@
       level: Math.round(num(p.level, 1, 4, 1)), intensity: oneOf(p.intensity, INTENSITY, 'leve'), cleared: !!p.cleared, goal1: oneOf(p.goal1, GOALS, 'saude'), goal2: oneOf(p.goal2, GOALS, ''),
       workouts: p.workouts.slice(0, 6).map((w, i) => ({ id: String.fromCharCode(65 + i), name: str(w && w.name, 60), items: arr(w && w.items).map(cleanItem).filter(Boolean) })),
       notes: arr(p.notes).slice(0, 12).map(n => str(n, 300)), changes: arr(p.changes).slice(0, 20).map(n => str(n, 200)), deloadUntil: isDate(p.deloadUntil) ? p.deloadUntil : null, ack,
+      // avisos adiados: estagnação da ficha até uma data; semana leve até o fim do ciclo
+      snooze: { stall: p.snooze && isDate(p.snooze.stall) ? p.snooze.stall : null, ease: Math.round(num(p.snooze && p.snooze.ease, 0, 999, 0)) },
       cycle: cleanCycle(p)
     };
   }
