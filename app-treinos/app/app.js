@@ -14,7 +14,7 @@
     ready: false, mode: 'local', profile: null, plan: null, sessions: [], active: null,
     tab: 'hoje', inWorkout: false, onb: null, preview: null,
     input: { w: null, r: 10, rir: null }, hint: '', autoSet: null, stale: false, editSet: null, suggestion: null, pick: null,
-    dismissed: new Set(), open: new Set(), historyCount: 10, allRecords: false, freshPlate: false, chartEx: '', chartPoint: null
+    dismissed: new Set(), open: new Set(), historyCount: 10, allRecords: false, editW: null, chartEx: '', chartPoint: null
   };
 
   const blankProfile = () => ({ goal1: '', goal2: '', exp: '', intensity: 'moderada', days: 3, minutes: 50, cardio: 15, split: 'auto', equip: 'completa', spare: [], priority: [], avoid: [], deficit: false, superset: true, methods: true, steps: { maq: 5, cabo: 2.5, halter: 2, barra: 2.5 } });
@@ -42,7 +42,6 @@
     const same = key && !opts.top ? $app.querySelector(`[data-k="${CSS.escape(key)}"]`) : null;
     if (same && !same.disabled) same.focus({ preventScroll: true });
     else if (opts.top || key) { const h = $app.querySelector('h1'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } }
-    S.freshPlate = false;
     drawTimer();
   }
 
@@ -363,13 +362,13 @@
     const after = E.weekStats(S.sessions, S.plan.days), best = E.records([session]);
     const prs = Object.keys(best).filter(id => oldBest[id] && (best[id].w > oldBest[id].w || (best[id].w === oldBest[id].w && best[id].r > oldBest[id].r)));
     S.active = null; S.inWorkout = false; S.tab = 'hoje'; location.hash = 'hoje';
-    S.freshPlate = after.plates > before.plates;
     render({ top: true });
     const sum = [session.durationMin ? 'Duração: ' + session.durationMin + ' min.' : '', session.partial ? 'Salvo como incompleto (' + p.pct + '% das séries).' : ''].join(' ').trim();
-    const lines = `${sum ? '<p>' + sum + '</p>' : ''}${S.mode === 'offline' ? '<div class="note">Salvo neste aparelho. Vai para a sua conta quando o app abrir com conexão.</div>' : ''}${after.plates > before.plates ? '<div class="note ok"><b>Semana cumprida.</b> Um novo par de anilhas entrou na sua barra.</div>' : `<p>${after.done} de ${after.goal} treinos nesta semana.</p>`}
+    const lines = `${sum ? '<p>' + sum + '</p>' : ''}${S.mode === 'offline' ? '<div class="note">Salvo neste aparelho. Vai para a sua conta quando o app abrir com conexão.</div>' : ''}${after.plates > before.plates ? V.barbell(after.plates) + '<div class="note ok"><b>Semana cumprida.</b> Uma anilha nova entrou na sua barra.</div>' : `<p>${after.done} de ${after.goal} treinos nesta semana.</p>`}
       ${prs.length ? `<div class="panel"><h3>Recordes de hoje</h3><ul class="list">${prs.map(id => `<li>${esc(X.BY_ID[id].name)}: ${best[id].w ? V.nf.format(best[id].w) + ' kg × ' : ''}${best[id].r}</li>`).join('')}</ul></div>` : ''}
       ${session.cardioMin ? '' : S.plan.cardio ? '<p class="muted">Se ainda der, o cardio conta a favor.</p>' : ''}`;
     openSheet('Treino salvo', lines);
+    if (after.plates > before.plates) window.Art.loadBar($sheet.querySelector('.bar-svg'), true);
     const pending = Store.saveSession(session); // já deixa uma cópia neste aparelho
     saving = false;
     const ok = await pending;
@@ -483,7 +482,7 @@
     },
     'plan-accept': () => {
       S.profile = S.preview.profile; S.plan = S.preview.plan;
-      S.preview = null; S.onb = null; S.pick = null; S.dismissed.clear();
+      S.preview = null; S.onb = null; S.pick = null; S.editW = null; S.dismissed.clear();
       persistProfile(); persistPlan();
       S.tab = 'hoje'; location.hash = 'hoje'; render({ top: true });
     },
@@ -497,6 +496,8 @@
     },
     // 7. ciclo novo: troca o que estagnou
     'new-cycle': () => actions['new-plan'](),
+    later: el => { S.dismissed.add(el.dataset.ex); render(); },
+    'edit-w': el => { const i = Number(el.dataset.w); S.editW = S.editW === i ? null : i; render(); },
     'repeat-cycle': () => {
       S.plan.cycle = { n: E.cycleInfo(S.plan, S.sessions).n + 1, start: E.today() };
       persistPlan(); render({ top: true }); toast('Novo ciclo iniciado com a mesma ficha.');
@@ -710,6 +711,7 @@
   });
 
   // ---------- início ----------
+  window.Art.defs();
   async function boot(saved, mode) {
     S.ready = false;
     const loading = () => { $app.innerHTML = '<main id="main" class="page"><p class="loading" role="status">Carregando seus treinos…</p></main>'; };
