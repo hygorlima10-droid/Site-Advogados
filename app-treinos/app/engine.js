@@ -901,11 +901,14 @@
   // Calculadas do histórico. Contam treinos com metade das séries ou mais, um por dia.
   const MEDAL_IDS = ['first', 'week1', 'evo', 't10', 'streak4', 'cycle', 't50', 'back', 't100'];
   const bestSet = sets => sets.reduce((b, x) => !b || x.w > b.w || (x.w === b.w && x.r > b.r) ? x : b, null);
+  // Da mais simples à mais difícil: decide qual aparece em destaque.
+  const MEDAL_RANK = ['first', 'week1', 'back', 'evo', 't10', 'streak4', 'cycle', 't50', 't100'];
   function medalStatus(sessions, goalNow, planId, now = today()) {
     const seen = new Set();
     const list = sessions.slice().sort((a, b) => a.date.localeCompare(b.date) || a.startedAt - b.startedAt)
       .filter(x => counts(x) && !seen.has(x.date) && seen.add(x.date));
-    const earned = {}, weeks = {}, plans = {}, last = {};
+    const earned = {}, weeks = {}, plans = {}, mark = {};
+    const dates = sessions.filter(x => x.items.some(i => i.sets.length)).map(x => x.date).sort();
     const give = (id, date) => { if (!earned[id]) earned[id] = date; };
     list.forEach((x, n) => {
       const k = weekKey(x.date);
@@ -916,7 +919,9 @@
       if (n + 1 === 50) give('t50', x.date);
       if (n + 1 === 100) give('t100', x.date);
       if (complete(weeks[k])) { give('week1', x.date); if (!earned.streak4 && streakAt(weeks, k) >= 4) give('streak4', x.date); }
-      if (n && diffDays(x.date, list[n - 1].date) >= 14) give('back', x.date);
+      // Qualquer treino salvo com série feita interrompe a ausência, mesmo incompleto.
+      const before = dates.filter(d => d < x.date).pop();
+      if (before && diffDays(x.date, before) >= 14) give('back', x.date);
       if (x.planId) {
         (plans[x.planId] = plans[x.planId] || new Set()).add(k);
         if (plans[x.planId].size >= CYCLE_WEEKS) give('cycle', x.date);
@@ -925,9 +930,9 @@
       x.items.forEach(it => {
         const best = bestSet(it.sets);
         if (!best || it.pain || x.deload) return;
-        const before = last[it.ex];
-        if (before && best.rir >= 1 && ((best.w > before.w && best.r >= (it.repMin || 1)) || (best.w === before.w && best.r > before.r))) give('evo', x.date);
-        last[it.ex] = best;
+        const top = mark[it.ex]; // a melhor marca até aqui: voltar a uma carga antiga não é evolução
+        if (top && best.rir >= 1 && ((best.w > top.w && best.r >= (it.repMin || 1)) || (best.w === top.w && best.r > top.r))) give('evo', x.date);
+        mark[it.ex] = top ? bestSet([top, best]) : best;
       });
     });
     const current = weekKey(now), cur = weeks[current] || { goal: goalNow, done: 0 };
@@ -1084,7 +1089,7 @@
     today, addDays, diffDays, weekKey, toDate, effective, canTrain, strictestScreening, clearanceExpired, chooseSplit, buildPlan, estimateMinutes,
     weeklyVolume, volumeReport, alternatives, allowed, replaceItem, addItem, removeItem,
     isDeload, sessionItem, ceilings, floors, exposures, suggest, nextSet, workingWeight, referenceWeight, isStale, elapsedMs, durationMin, progressOf, cleanActive, isStalled, diagnose, review,
-    counts, weekStats, MEDAL_IDS, medalStatus, cleanMedals, mergeMedals, nextWorkoutIndex, records, e1rm, cleanProfile, cleanPlan, cleanSession
+    counts, weekStats, MEDAL_IDS, MEDAL_RANK, medalStatus, cleanMedals, mergeMedals, nextWorkoutIndex, records, e1rm, cleanProfile, cleanPlan, cleanSession
   };
   root.Engine = api;
   if (typeof module !== 'undefined') module.exports = api;

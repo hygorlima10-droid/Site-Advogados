@@ -129,10 +129,10 @@
   const MEDALS = [
     { id: 'first', name: 'Primeiro treino', metal: 'bronze', enamel: 'red', family: 'VOLUME', need: 1, unit: 'treino', text: 'Você começou. É o treino mais difícil de todos.' },
     { id: 'week1', name: 'Primeira semana', metal: 'bronze', enamel: 'blue', family: 'CONSTÂNCIA', need: 1, unit: 'semana', text: 'Todos os treinos de uma semana, feitos.' },
-    { id: 'evo', name: 'Primeira evolução', metal: 'bronze', enamel: 'green', family: 'PROGRESSO', need: 1, unit: 'evolução', text: 'Mais carga ou mais repetições que da última vez, sem chegar ao limite e sem dor.' },
+    { id: 'evo', name: 'Primeira evolução', metal: 'bronze', enamel: 'green', family: 'PROGRESSO', need: 1, unit: 'evolução', text: 'Mais carga ou mais repetições que a sua melhor marca, sem chegar ao limite e sem dor.' },
     { id: 't10', name: '10 treinos', metal: 'steel', enamel: 'red', family: 'VOLUME', need: 10, unit: 'treinos', text: 'Dez treinos registrados. Já é hábito começando.' },
     { id: 'streak4', name: '4 semanas seguidas', metal: 'steel', enamel: 'blue', family: 'CONSTÂNCIA', need: 4, unit: 'semanas', text: 'Um mês inteiro aparecendo.' },
-    { id: 'cycle', name: 'Ciclo completo', metal: 'gold', enamel: 'green', family: 'PROGRESSO', need: 6, unit: 'semanas', text: 'Seis semanas com a mesma ficha, do começo ao fim.' },
+    { id: 'cycle', name: 'Ciclo completo', metal: 'gold', enamel: 'green', family: 'PROGRESSO', need: 6, unit: 'semanas', text: 'Treino em seis semanas diferentes com a mesma ficha.' },
     { id: 't50', name: '50 treinos', metal: 'gold', enamel: 'red', family: 'VOLUME', need: 50, unit: 'treinos', text: 'Cinquenta vezes você escolheu treinar.' },
     { id: 'back', name: 'De volta', metal: 'steel', enamel: 'green', family: 'PROGRESSO', need: 1, unit: 'retorno', text: 'Voltar depois de parar também é conquista.' },
     { id: 't100', name: '100 treinos', metal: 'gold', enamel: 'iron', family: 'VOLUME', need: 100, unit: 'treinos', text: 'Cem treinos. Pouca gente chega aqui.' }

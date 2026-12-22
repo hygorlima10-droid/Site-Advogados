@@ -459,9 +459,9 @@
   }
   function medals(S) {
     const A = root.Art, st = status(S), earned = S.medals ? S.medals.earned : st.earned;
-    const order = id => A.MEDALS.findIndex(m => m.id === id);
+    const order = id => A.MEDALS.findIndex(m => m.id === id), rank = id => E.MEDAL_RANK.indexOf(id);
     const got = A.MEDALS.map(m => m.id).filter(id => earned[id]);
-    const latest = got.slice().sort((a, b) => earned[b].localeCompare(earned[a]) || order(b) - order(a))[0];
+    const latest = got.slice().sort((a, b) => earned[b].localeCompare(earned[a]) || rank(b) - rank(a))[0];
     const locked = A.MEDALS.map(m => m.id).filter(id => !earned[id]);
     // "De volta" não se busca de propósito: não vira a próxima meta.
     const next = locked.filter(id => id !== 'back').sort((a, b) => st.progress[b][0] / st.progress[b][1] - st.progress[a][0] / st.progress[a][1] || order(a) - order(b))[0];

@@ -43,7 +43,14 @@
     visited.add(tab);
     window.Motion.enter(pageOf(tab));
   }
-  function arrive(tab) { S.tab = tab; markTab(); setHash(); welcome(tab); }
+  // Com o app aberto de um dia para o outro, semana, ciclo e avisos são refeitos.
+  let day = E.today();
+  function newDay() {
+    if (day === E.today()) return false;
+    day = E.today();
+    return true;
+  }
+  function arrive(tab) { S.tab = tab; markTab(); setHash(); if (newDay()) render(); welcome(tab); }
   function buildPager() {
     document.body.classList.add('paged');
     window.scrollTo(0, 0);
@@ -103,6 +110,10 @@
       if (!paged()) buildPager();
       else {
         paint(S.tab);
+        // A aba foi trocada por código (restaurar backup): o paginador e o menu acompanham.
+        if (tapped === null && Math.round(pager.scrollLeft / pager.clientWidth) !== TABS.indexOf(S.tab)) {
+          pager.scrollLeft = TABS.indexOf(S.tab) * pager.clientWidth; setInert(); markTab();
+        }
         // As outras abas são refeitas logo depois, para o deslize mostrar dados atuais.
         clearTimeout(others);
         others = setTimeout(() => { if (paged()) TABS.forEach(t => { if (t !== S.tab) paint(t); }); }, 60);
@@ -127,13 +138,30 @@
     fresh.forEach(id => { S.medals.earned[id] = earned[id]; });
     Store.saveMedals(S.medals);
   }
+  // Depois da abertura, outro aparelho ou outra aba podem ter conquistado ou mostrado medalhas:
+  // lê a conta, soma e só então grava. Sem conseguir ler, não grava.
+  let medalJob = Promise.resolve();
+  function syncMedals() {
+    medalJob = medalJob.then(async () => {
+      if (S.mode === 'offline' || !S.plan) return;
+      const remote = E.cleanMedals(await Store.readMedals());
+      if (!S.plan) return; // apagaram tudo enquanto lia
+      const next = E.mergeMedals(E.mergeMedals(remote, S.medals), { seen: Store.seenMedals() });
+      const { earned } = E.medalStatus(S.sessions, S.plan.days, S.plan.id);
+      Object.keys(earned).forEach(id => { if (!next.earned[id]) next.earned[id] = earned[id]; });
+      S.medals = E.cleanMedals(next);
+      if (JSON.stringify(S.medals) !== JSON.stringify(remote)) await Store.saveMedals(S.medals);
+    }).catch(() => {});
+    return medalJob;
+  }
   let holding = false, spin = null, returnTo = null;
   function maybeCelebrate() {
     if (holding || !S.medals || !paged() || $sheet.firstChild || $layer.firstChild) return;
-    const ids = E.MEDAL_IDS.filter(id => S.medals.earned[id] && !S.medals.seen[id]);
+    const ids = E.MEDAL_RANK.filter(id => S.medals.earned[id] && !S.medals.seen[id]);
     if (!ids.length) return;
     ids.forEach(id => { S.medals.seen[id] = true; });
-    Store.saveMedals(S.medals);
+    Store.rememberSeen(S.medals.seen);
+    syncMedals();
     const el = openLayer(V.celebration(S, ids));
     spin = window.Motion.celebrate(el);
   }
@@ -508,7 +536,7 @@
       return toast('Não foi possível gravar neste aparelho. Libere espaço ou faça um backup.', 'Backup', exportData, 0);
     }
     if (ok !== false && !S.active) Store.saveActive(null); // não apaga um treino começado enquanto salvava
-    if (ok !== false) awardMedals();
+    if (ok !== false) await syncMedals();
     holding = false;
     maybeCelebrate();
   }
@@ -546,6 +574,7 @@
     if (document.hidden) return;
     if (S.inWorkout && checkStale()) return render({ top: true });
     if (timerShown) drawTimer();
+    if (S.ready && !S.onb && !S.inWorkout && newDay()) render();
   });
 
   // ---------- backup ----------
@@ -575,19 +604,21 @@
     openSheet('Restaurar backup', `<p>O arquivo tem uma ficha e ${sessions.length} treinos. A ficha e as preferências atuais serão substituídas; os treinos serão somados aos que já existem.</p>${btn('import-yes', 'Restaurar', 'primary block')}`, async act => {
       if (act !== 'import-yes') return;
       closeSheet();
+      toast('Restaurando…', null, null, 0);
+      await syncMedals(); // tenta de novo se as medalhas da conta não tinham sido lidas
+      const skipped = !S.medals && raw.medals;
       profile.screening = E.strictestScreening(S.profile && S.profile.screening, profile.screening); // restaurar não desfaz um alerta
       S.profile = profile; S.plan = plan; S.onb = null; S.preview = null;
       const ids = new Set(sessions.map(s => s.id));
       S.sessions = S.sessions.filter(s => !ids.has(s.id)).concat(sessions);
       if (S.medals) S.medals = E.mergeMedals(S.medals, raw.medals);
       S.tab = 'hoje'; setHash(); render({ top: true });
-      toast('Restaurando…', null, null, 0);
       let ok = true;
       ok = (await Store.saveProfile(profile)) !== false && ok;
       ok = (await Store.savePlan(plan)) !== false && ok;
       for (const s of sessions) ok = (await Store.saveSession(s)) !== false && ok;
-      if (ok && S.medals) { ok = (await Store.saveMedals(S.medals)) !== false; awardMedals(); render(); }
-      if (ok) toast('Backup restaurado.'); else saveError();
+      if (ok) { await syncMedals(); render(); }
+      if (ok) toast(skipped ? 'Backup restaurado, menos as medalhas. Restaure de novo mais tarde.' : 'Backup restaurado.', null, null, skipped ? 0 : 5000); else saveError();
     });
   }
 
@@ -878,7 +909,7 @@
       S.plan = E.cleanPlan(data.plan);
       S.sessions = (data.sessions || []).map(E.cleanSession).filter(Boolean);
       S.active = E.cleanActive(data.active);
-      S.medals = data.medals === undefined && S.mode === 'cloud' ? null : E.cleanMedals(data.medals);
+      S.medals = data.medals === undefined && S.mode === 'cloud' ? null : E.mergeMedals(data.medals, { seen: Store.seenMedals() });
       S.inWorkout = false; S.stale = false;
       if (S.plan && data.plan && !data.plan.cycle) persistPlan();
     } catch (e) {

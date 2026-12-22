@@ -128,6 +128,14 @@
   const saveProfile = p => saveDoc('profile', p);
   const savePlan = p => saveDoc('plan', p);
   const saveMedals = m => saveDoc('medals', m);
+  // Leitura atual, para somar com o que outro aparelho gravou. Falha se não der para confirmar.
+  async function readMedals() {
+    if (offline) throw new Error('offline');
+    return db ? readDoc('medals') : local.get('medals');
+  }
+  // O que já foi mostrado fica também neste aparelho: se a gravação falhar, não se comemora de novo.
+  const seenMedals = () => local.get('seen') || {};
+  const rememberSeen = seen => local.set('seen', Object.assign(seenMedals(), seen));
   function saveActive(draft) {
     const stamp = Date.now();
     if (draft) draft.updatedAt = stamp;
@@ -160,7 +168,7 @@
     return write('s/' + id, () => sessionsRef().doc(id).delete());
   }
   async function deleteAll(sessions) {
-    ['profile', 'plan', 'active', 'medals', 'sessions', 'pending', 'cache', 'cleared'].forEach(k => local.set(k, null));
+    ['profile', 'plan', 'active', 'medals', 'seen', 'sessions', 'pending', 'cache', 'cleared'].forEach(k => local.set(k, null));
     if (!db) return true;
     let ok = true;
     const snap = await timeout(sessionsRef().limit(1000).get(), 15000);
@@ -170,5 +178,5 @@
     return ok;
   }
 
-  root.Store = { init, initOffline, retry, mode, saveProfile, savePlan, saveMedals, saveActive, saveSession, deleteSession, deleteAll, downloads: () => downloads };
+  root.Store = { init, initOffline, retry, mode, saveProfile, savePlan, saveMedals, readMedals, seenMedals, rememberSeen, saveActive, saveSession, deleteSession, deleteAll, downloads: () => downloads };
 })(window);
