@@ -1,0 +1,137 @@
+/* Persistência. Na nuvem, cada pessoa só enxerga a própria pasta data/users/<id>/.
+   Sem banco (arquivo aberto direto ou sem login), os dados ficam só neste navegador.
+   Regra central: falha de leitura nunca é tratada como "não há dados". */
+(function (root) {
+  'use strict';
+  let LS = 'anilha.v1.'; // na nuvem, ganha o id da pessoa para não misturar contas no mesmo aparelho
+  const local = {
+    get(k) { try { return JSON.parse(localStorage.getItem(LS + k)); } catch (e) { return null; } },
+    set(k, v) { try { v === null ? localStorage.removeItem(LS + k) : localStorage.setItem(LS + k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+  };
+  const timeout = (p, ms) => new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error('timeout')), ms);
+    p.then(v => { clearTimeout(t); res(v); }, e => { clearTimeout(t); rej(e); });
+  });
+  const clone = v => v === undefined || v === null ? null : JSON.parse(JSON.stringify(v));
+
+  let db = null, base = '', downloads = null, onError = () => {};
+  const queues = {};   // uma escrita por documento por vez; só o valor mais novo é enviado
+  const failed = new Map();
+
+  function mode() { return db ? 'cloud' : 'local'; }
+
+  async function init(errorHandler, localOnly) {
+    onError = errorHandler || onError;
+    const claude = root.claude;
+    if (!localOnly && claude && claude.use) {
+      const [d, user, dl] = await timeout(Promise.all([claude.use('db'), claude.use('user'), claude.use('downloads')]), 20000);
+      downloads = dl;
+      const uid = user ? await timeout(Promise.resolve(user.id()), 10000) : null;
+      // Banco indisponível não é conta nova: quem decide seguir só no navegador é a pessoa.
+      if (!d || !uid) throw new Error('nodb');
+      db = d; base = 'data/users/' + uid; LS = 'anilha.v1.u.' + uid + '.';
+    }
+    return load();
+  }
+
+  async function readDoc(name) {
+    const snap = await timeout(db.doc(base + '/' + name).get(), 12000);
+    if (!snap.exists && snap.metadata && snap.metadata.fromCache) throw new Error('unconfirmed');
+    return snap.exists ? clone(snap.data()) : null;
+  }
+  const sessionsRef = () => db.collection(base + '/log/sessions');
+
+  async function load() {
+    if (!db) return { profile: local.get('profile'), plan: local.get('plan'), active: local.get('active'), sessions: local.get('sessions') || [] };
+    const [profile, plan, active, snap] = await Promise.all([
+      readDoc('profile'), readDoc('plan'), readDoc('active'),
+      timeout(sessionsRef().orderBy('date', 'desc').limit(1000).get(), 15000)
+    ]);
+    if (snap.empty && snap.metadata && snap.metadata.fromCache) throw new Error('unconfirmed');
+    const sessions = snap.docs.map(d => clone(d.data()));
+
+    // Treinos que não chegaram ao banco numa visita anterior.
+    const pending = local.get('pending') || [];
+    for (const s of pending) if (!sessions.some(x => x.id === s.id)) { sessions.push(s); saveSession(s); }
+
+    // Rascunho: vale o mais novo entre este aparelho e o banco.
+    const mine = local.get('active');
+    let draft = active && active.draft ? active.draft : null;
+    if (mine && (!active || (mine.updatedAt || 0) > (active.updatedAt || 0))) draft = mine;
+    if (draft && sessions.some(s => s.id === draft.id)) draft = null;
+    return { profile, plan, active: draft, sessions };
+  }
+
+  function write(path, run) {
+    const q = queues[path] || (queues[path] = { busy: null, next: null });
+    q.next = run;
+    failed.delete(path); // um valor mais novo substitui o que tinha falhado
+    if (q.busy) return q.busy;
+    q.busy = (async () => {
+      while (q.next) {
+        const job = q.next; q.next = null;
+        try {
+          try { await timeout(job(), 15000); }
+          catch (e) {
+            if (e && e.code === 'unavailable') { await new Promise(r => setTimeout(r, 900 + Math.random() * 600)); await timeout(job(), 15000); }
+            else throw e;
+          }
+          failed.delete(path);
+        } catch (e) { failed.set(path, q.next || job); q.next = null; onError(e); q.busy = null; return false; }
+      }
+      q.busy = null;
+      return true;
+    })();
+    return q.busy;
+  }
+  function retry() {
+    const jobs = [...failed.entries()]; failed.clear();
+    return Promise.all(jobs.map(([p, j]) => queues[p] && queues[p].busy ? queues[p].busy : write(p, j)));
+  }
+
+  function saveDoc(name, value) {
+    const data = clone(value);
+    if (!db) { local.set(name, data); return Promise.resolve(true); }
+    return write(name, () => db.doc(base + '/' + name).set(data));
+  }
+  const saveProfile = p => saveDoc('profile', p);
+  const savePlan = p => saveDoc('plan', p);
+  function saveActive(draft) {
+    const stamp = Date.now();
+    if (draft) draft.updatedAt = stamp;
+    local.set('active', clone(draft));
+    if (!db) return Promise.resolve(true);
+    const body = { updatedAt: stamp, draft: clone(draft) };
+    return write('active', () => db.doc(base + '/active').set(body));
+  }
+  async function saveSession(session) {
+    const data = clone(session);
+    if (!db) {
+      const all = (local.get('sessions') || []).filter(s => s.id !== data.id);
+      all.push(data);
+      return local.set('sessions', all);
+    }
+    const pending = (local.get('pending') || []).filter(s => s.id !== data.id);
+    pending.push(data); local.set('pending', pending);
+    const done = await write('s/' + data.id, () => sessionsRef().doc(data.id).set(data));
+    if (done) local.set('pending', (local.get('pending') || []).filter(s => s.id !== data.id));
+    return done;
+  }
+  async function deleteSession(id) {
+    local.set('pending', (local.get('pending') || []).filter(s => s.id !== id));
+    if (!db) return local.set('sessions', (local.get('sessions') || []).filter(s => s.id !== id));
+    return write('s/' + id, () => sessionsRef().doc(id).delete());
+  }
+  async function deleteAll(sessions) {
+    ['profile', 'plan', 'active', 'sessions', 'pending'].forEach(k => local.set(k, null));
+    if (!db) return true;
+    let ok = true;
+    const snap = await timeout(sessionsRef().limit(1000).get(), 15000);
+    const ids = new Set(snap.docs.map(d => d.id).concat(sessions.map(s => s.id)));
+    for (const id of ids) ok = (await write('s/' + id, () => sessionsRef().doc(id).delete())) && ok;
+    for (const name of ['profile', 'plan', 'active']) ok = (await write(name, () => db.doc(base + '/' + name).delete())) && ok;
+    return ok;
+  }
+
+  root.Store = { init, retry, mode, saveProfile, savePlan, saveActive, saveSession, deleteSession, deleteAll, downloads: () => downloads };
+})(window);
