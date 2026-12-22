@@ -72,7 +72,7 @@
     const arc = (cx, rr) => `M${cx} ${CY - rr}A${rr * K} ${rr} 0 0 0 ${cx} ${CY + rr}`;
     return `<g class="plate" data-side="1" data-n="${i}">
       ${side(x, r, t, 'url(#rubber)')}
-      <path d="${arc(x + t * .5, r - .4)}" fill="none" stroke="url(#tone-${id})" stroke-width="${t * .34}"/>
+      <path d="M${x + t * .33} ${CY - r}A${r * K} ${r} 0 0 0 ${x + t * .33} ${CY + r}H${x + t * .67}A${r * K} ${r} 0 0 1 ${x + t * .67} ${CY - r}Z" fill="url(#tone-${id})"/>
       <path d="${arc(x + 1.2, r - .8)}" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="1"/>
       <path d="M${x} ${CY - r + .8}H${f}" stroke="#fff" stroke-opacity=".34" stroke-width="1.2"/>
       ${disc(f, r, 'fill="url(#face-rubber)"')}
@@ -92,7 +92,7 @@
     return `<svg class="bar-svg" viewBox="0 0 400 166" role="img" aria-label="${label}">
       <ellipse cx="${(START + tip) / 2}" cy="159" rx="${(tip - START) / 2 + 52}" ry="7" fill="url(#shadow)"/>
       <g transform="rotate(-3.5 200 ${CY})"><g class="bar-body">
-        <rect x="-30" y="${CY - 7}" width="${START + 22}" height="14" fill="url(#steel-v)"/>
+        <rect x="-200" y="${CY - 7}" width="${START + 192}" height="14" fill="url(#steel-v)"/>
         <rect x="6" y="${CY - 7}" width="76" height="14" fill="url(#knurl)"/>
         ${steel(START - 14, 24, 9)}
         ${side(START, 13, END - START, 'url(#steel-v)')}
