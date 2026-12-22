@@ -14,10 +14,10 @@
     ready: false, mode: 'local', profile: null, plan: null, sessions: [], active: null,
     tab: 'hoje', inWorkout: false, onb: null, preview: null,
     input: { w: null, r: 10, rir: null }, hint: '', autoSet: null, stale: false, editSet: null, suggestion: null, pick: null,
-    dismissed: new Set(), open: new Set(), historyCount: 10, allRecords: false, freshPlate: false
+    dismissed: new Set(), open: new Set(), historyCount: 10, allRecords: false, freshPlate: false, chartEx: '', chartPoint: null
   };
 
-  const blankProfile = () => ({ goal1: '', goal2: '', exp: '', intensity: 'moderada', days: 3, minutes: 50, cardio: 15, split: 'auto', equip: 'completa', spare: [], priority: [], avoid: [], deficit: false, superset: true, steps: { maq: 5, cabo: 2.5, halter: 2, barra: 2.5 } });
+  const blankProfile = () => ({ goal1: '', goal2: '', exp: '', intensity: 'moderada', days: 3, minutes: 50, cardio: 15, split: 'auto', equip: 'completa', spare: [], priority: [], avoid: [], deficit: false, superset: true, methods: true, steps: { maq: 5, cabo: 2.5, halter: 2, barra: 2.5 } });
   const newOnboarding = (step, profile) => ({ step, adult: false, answers: {}, cleared: false, screened: null, profile: Object.assign(blankProfile(), profile ? copy(profile) : {}) });
 
   // ---------- render ----------
@@ -100,7 +100,7 @@
     const screening = o.screened || (S.profile && S.profile.screening);
     if (!screening || screening.status === 'blocked') { S.onb.step = 'screening'; return render({ top: true }); }
     const profile = E.cleanProfile(Object.assign({}, p, { screening }));
-    const plan = E.buildPlan(profile, E.today(), o.rotate || []);
+    const plan = E.buildPlan(profile, E.today(), [], S.plan ? { plan: S.plan, sessions: S.sessions } : null);
     S.preview = { profile, plan };
     render({ top: true });
   }
@@ -135,9 +135,11 @@
   // ---------- treino ----------
   function startWorkout(index) {
     const w = S.plan.workouts[index], deload = E.isDeload(S.plan);
+    const today = E.sessionPlan({ plan: S.plan, index, sessions: S.sessions, profile: S.profile });
     S.active = {
       id: uid('s'), planId: S.plan.id, workoutId: w.id, workoutName: w.name, date: E.today(), startedAt: Date.now(), deload,
-      items: w.items.map(i => { const s = E.sessionItem(i, deload); return Object.assign(s, { planned: s.sets, sets: [], pain: false, skipped: false }); }),
+      week: E.cycleInfo(S.plan, S.sessions).week, level: S.plan.level, swapped: [],
+      items: today.map(i => Object.assign(i, { planned: i.sets, sets: [], pain: false, skipped: false })),
       idx: 0, restEndsAt: 0, restTotal: 0, finishing: false, feel: 'certo', badDay: false, cardioMin: S.plan.cardio,
       view: 'all', minimized: false, pauses: []
     };
@@ -154,7 +156,7 @@
   function prepare() {
     const a = S.active, it = a.items[a.idx], ex = X.BY_ID[it.ex];
     S.editSet = null;
-    const goal = { ex: it.ex, sets: it.planned, repMin: it.repMin, repMax: it.repMax, rir: it.rir, pyramid: it.pyramid };
+    const goal = { ex: it.ex, sets: it.planned, repMin: it.repMin, repMax: it.repMax, rir: it.rir, pyramid: it.pyramid, arr: it.arr, follower: !!it.ss && a.items.filter(o => o.ss === it.ss).indexOf(it) > 0 };
     const step = S.profile.steps[ex.eq] !== undefined ? S.profile.steps[ex.eq] : E.STEPS[ex.eq];
     S.suggestion = E.suggest(goal, E.exposures(it.ex, S.sessions), { today: a.date, step, deload: a.deload });
     const n = it.sets.length, i = Math.min(n, S.suggestion.reps.length - 1);
@@ -169,6 +171,17 @@
     }) : null;
     if (adj) { w = adj.w; S.hint = adj.note; if (adj.dir) S.autoSet = { w: adj.w, dir: adj.dir }; }
     S.input = { w, r: S.suggestion.reps[i], rir: null };
+    if (E.pendingStage(it, a.level)) {
+      const last = it.sets[n - 1];
+      S.hint = ''; S.autoSet = null;
+      S.input = { w: stageWeight(it), r: Math.max(1, Math.round(last.r * (it.method === 'drop' ? 0.6 : 0.35))), rir: null };
+    }
+  }
+  // Carga da próxima etapa, sempre a partir da etapa anterior. null = não dá para baixar.
+  function stageWeight(it) {
+    const last = it.sets[it.sets.length - 1], done = last.stages || [];
+    const eq = X.BY_ID[it.ex].eq, step = S.profile.steps[eq] !== undefined ? S.profile.steps[eq] : E.STEPS[eq];
+    return E.stageLoad(it.method, done.length ? done[done.length - 1].w : last.w, step);
   }
 
   // Na visão do treino inteiro, rola até o exercício atual em vez de voltar ao topo.
@@ -236,25 +249,65 @@
       const old = it.sets[S.editSet];
       if (old.at) set.at = old.at;
       if (old.auto && old.w === set.w) set.auto = old.auto;
+      if (old.stages) set.stages = old.stages;
       it.sets[S.editSet] = set; prepare(); saveDraft(); return render();
     }
     set.at = Date.now();
     if (S.autoSet && S.autoSet.w === set.w) set.auto = S.autoSet.dir;
     it.sets.push(set); it.skipped = false;
-    const mate = it.ss ? a.items.find(o => o !== it && o.ss === it.ss) : null;
-    // Super série: vai direto para o par; o descanso vem depois do segundo.
-    if (mate && !mate.skipped && mate.sets.length < mate.planned && a.items.indexOf(mate) > a.idx) return goTo(a.items.indexOf(mate));
-    const pairOpen = mate && !mate.skipped && mate.sets.length < mate.planned;
-    const finishedHere = it.sets.length >= it.planned;
-    const anyLeft = a.items.some(x => !x.skipped && x.sets.length < x.planned);
-    if (anyLeft) { a.restTotal = it.rest; a.restEndsAt = Date.now() + it.rest * 1000; }
-    if (pairOpen && a.items.indexOf(mate) < a.idx) return goTo(a.items.indexOf(mate));
-    if (finishedHere) {
+    if (!it.sets.some(x => x.stages)) it.techDone = false;
+    let without = '';
+    if (E.pendingStage(it, a.level)) {
+      if (stageWeight(it) !== null) {
+        a.restEndsAt = 0;
+        if (it.method === 'rp') { a.restTotal = 15; a.restEndsAt = Date.now() + 15000; }
+        prepare(); saveDraft(); return showForm();
+      }
+      it.techDone = true; without = 'Não há carga menor neste equipamento; hoje sem drop set.';
+    } else if (it.method && !it.techDone && it.sets.length === it.planned && set.rir === 0) without = 'Você já chegou ao limite; hoje sem técnica.';
+    advance();
+    if (without) toast(without);
+  }
+
+  // Depois de uma série: próximo do grupo, próximo exercício ou próxima série, com o descanso certo.
+  function advance() {
+    const a = S.active, it = a.items[a.idx], ex = X.BY_ID[it.ex];
+    const open = x => !x.skipped && x.sets.length < x.planned;
+    const mates = it.ss ? a.items.filter(o => o !== it && o.ss === it.ss && open(o)) : [];
+    const at = o => a.items.indexOf(o);
+    // Bi set, tri set e super série: vai direto ao seguinte; o descanso vem no fim da volta.
+    const later = mates.find(o => at(o) > a.idx && o.sets.length < it.sets.length);
+    if (later) { a.restEndsAt = 0; return goTo(at(later)); }
+    const anyLeft = a.items.some(open);
+    a.restEndsAt = 0;
+    if (anyLeft) { a.restTotal = it.ss ? Math.max(...a.items.filter(o => o.ss === it.ss).map(o => o.rest)) : it.rest; a.restEndsAt = Date.now() + a.restTotal * 1000; }
+    if (mates.length) return goTo(at(mates.slice().sort((x, y) => x.sets.length - y.sets.length || at(x) - at(y))[0]));
+    if (it.sets.length >= it.planned) {
       const nx = nextPending(a.idx);
       if (nx >= 0) { toast(ex.name + ' concluído.'); return goTo(nx); }
       a.restEndsAt = 0;
     }
     prepare(); saveDraft(); render();
+  }
+  function showForm() {
+    render();
+    const form = $app.querySelector('[data-act="stage"]');
+    if (form) { form.scrollIntoView({ block: 'end' }); window.scrollBy(0, 150); form.focus({ preventScroll: true }); }
+  }
+  function logStage() {
+    const a = S.active, it = a.items[a.idx], ex = X.BY_ID[it.ex];
+    const bodyweight = ex.eq === 'peso' || ex.eq === 'elas';
+    const r = Math.round(Number(S.input.r)), w = bodyweight ? 0 : Number(S.input.w);
+    if (!E.pendingStage(it, a.level)) return;
+    if (!(r > 0)) return toast('Informe as repetições.');
+    if (!bodyweight && !(w > 0)) return toast('Informe a carga em kg.');
+    const last = it.sets[it.sets.length - 1];
+    last.stages = (last.stages || []).concat({ w: Math.min(1000, w), r: Math.min(600, r) });
+    if (E.pendingStage(it, a.level) && stageWeight(it) !== null) {
+      if (it.method === 'rp') { a.restTotal = 15; a.restEndsAt = Date.now() + 15000; }
+      prepare(); saveDraft(); return showForm();
+    }
+    it.techDone = true; advance();
   }
 
   function markPain() {
@@ -276,10 +329,12 @@
     const a = S.active, it = a.items[a.idx];
     const tmp = { workouts: [{ items: [copy(it)] }] };
     const fresh = E.replaceItem(tmp, S.profile, 0, 0, id);
-    Object.assign(fresh, { planned: it.planned, sets: [], pain: false, skipped: false, ss: it.ss, rir: it.rir });
+    // Trocar um exercício de bi set ou tri set desfaz o grupo de hoje.
+    if (['bi', 'tri'].includes(E.groupType(it.ss))) { const id0 = it.ss; a.items.forEach(o => { if (o.ss === id0) o.ss = null; }); }
+    Object.assign(fresh, { planned: it.planned, sets: [], pain: false, skipped: false, ss: it.ss, rir: it.rir, method: null, pos: it.pos, arr: it.ss ? it.arr : '' });
     // O registro da dor precisa ficar no histórico, mesmo com a troca.
     if (fromPain || it.sets.length) { it.skipped = true; it.replaced = true; it.ss = null; a.items.splice(a.idx + 1, 0, fresh); a.idx++; }
-    else a.items[a.idx] = fresh;
+    else { a.swapped = (a.swapped || []).concat(it.ex); a.items[a.idx] = fresh; }
     a.restEndsAt = 0; prepare(); saveDraft(); render({ top: true });
   }
   function skip() {
@@ -300,7 +355,7 @@
       durationMin: E.durationMin(a), partial: p.done < p.planned,
       feel: a.feel, badDay: a.badDay, deload: a.deload, goalDays: S.plan.days,
       // 5. conta o treino inteiro, inclusive o que não foi feito
-      plannedTotal: p.planned, cardioMin: Number(a.cardioMin) || 0,
+      plannedTotal: p.planned, cardioMin: Number(a.cardioMin) || 0, swapped: a.swapped || [],
       items: a.items.filter(i => i.sets.length || i.pain || i.skipped)
     });
     const before = E.weekStats(S.sessions, S.plan.days), oldBest = E.records(S.sessions);
@@ -441,10 +496,29 @@
       S.onb = o; render({ top: true });
     },
     // 7. ciclo novo: troca o que estagnou
-    'new-cycle': () => {
-      const stalled = E.review({ profile: S.profile, plan: S.plan, sessions: S.sessions }).exercises.map(a => a.ex);
-      actions['new-plan']();
-      if (S.onb) S.onb.rotate = stalled;
+    'new-cycle': () => actions['new-plan'](),
+    'repeat-cycle': () => {
+      S.plan.cycle = { n: E.cycleInfo(S.plan, S.sessions).n + 1, start: E.today() };
+      persistPlan(); render({ top: true }); toast('Novo ciclo iniciado com a mesma ficha.');
+    },
+    stage: logStage,
+    'stage-skip': () => { S.active.items[S.active.idx].techDone = true; advance(); },
+    point: el => { S.chartPoint = Number(el.dataset.i); render(); },
+    'no-tech': el => {
+      const items = S.plan.workouts[el.dataset.w].items, it = items[el.dataset.i], group = it.ss;
+      if (['bi', 'tri'].includes(E.groupType(group))) items.forEach(o => { if (o.ss === group) o.ss = null; });
+      it.method = null; persistPlan(); render(); toast('Sem técnica neste exercício.');
+    },
+    'fix-range': el => {
+      const it = S.plan.workouts[el.dataset.w].items[el.dataset.i];
+      const range = it.repMax <= 12 ? [10, 15] : [8, 12];
+      it.repMin = range[0]; it.repMax = range[1];
+      S.plan.ack[it.ex] = E.today(); persistPlan(); render(); toast('Nova faixa a partir do próximo treino.');
+    },
+    'fix-tech': el => {
+      const it = S.plan.workouts[el.dataset.w].items[el.dataset.i];
+      it.method = 'drop';
+      S.plan.ack[it.ex] = E.today(); persistPlan(); render(); toast('Drop set na última série, da semana 2 à 5 do ciclo.');
     },
     'redo-screening': () => {
       if (S.active) return toast('Termine ou descarte o treino em andamento antes.');
@@ -486,7 +560,7 @@
       if (form) form.scrollIntoView({ block: 'center' });
     },
     'cancel-edit': () => { prepare(); render(); },
-    'del-set': () => { S.active.items[S.active.idx].sets.splice(S.editSet, 1); prepare(); saveDraft(); render(); },
+    'del-set': () => { const it = S.active.items[S.active.idx]; it.sets.splice(S.editSet, 1); if (!it.sets.some(x => x.stages)) it.techDone = false; prepare(); saveDraft(); render(); },
     'extra-set': () => { const it = S.active.items[S.active.idx]; it.planned = Math.min(6, it.planned + 1); prepare(); saveDraft(); render(); },
     skip,
     tip: () => { const ex = X.BY_ID[S.active.items[S.active.idx].ex]; openSheet(ex.name, `<p>${esc(ex.tip)}</p><p class="muted">Amplitude completa e sem dor. Controle a descida.</p>`); },
@@ -582,7 +656,7 @@
       else if (name === 'cleared') o.cleared = checked;
       else if (name.startsWith('q_')) o.answers[name.slice(2)] = value === 's';
       else if (name === 'spare' || name === 'priority') p[name] = checked ? p[name].concat(value) : p[name].filter(v => v !== value);
-      else if (name === 'deficit' || name === 'superset') p[name] = checked;
+      else if (name === 'deficit' || name === 'superset' || name === 'methods') p[name] = checked;
       else if (['days', 'minutes', 'cardio'].includes(name)) p[name] = Number(value);
       else if (['goal1', 'goal2', 'exp', 'intensity', 'split', 'equip'].includes(name)) {
         p[name] = value;
@@ -609,6 +683,8 @@
   document.addEventListener('change', ev => {
     const el = ev.target;
     if (el.dataset.change === 'import') { if (el.files[0]) importData(el.files[0]); el.value = ''; return; }
+    if (el.dataset.change === 'chart') { S.chartEx = el.value; S.chartPoint = null; render(); return; }
+    if (el.dataset.change === 'methods') { S.profile.methods = el.checked; persistProfile(); toast('Salvo. Vale a partir do próximo treino.'); return; }
     if (el.dataset.change === 'step') {
       const v = Number(el.value);
       if (v >= 0.5 && v <= 20) { S.profile.steps[el.dataset.eq] = v; persistProfile(); toast('Salvo.'); }
@@ -646,6 +722,7 @@
       S.sessions = (data.sessions || []).map(E.cleanSession).filter(Boolean);
       S.active = E.cleanActive(data.active);
       S.inWorkout = false; S.stale = false;
+      if (S.plan && data.plan && !data.plan.cycle) persistPlan();
     } catch (e) {
       const nodb = e && e.message === 'nodb';
       const kept = Store.initOffline();
