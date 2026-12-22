@@ -446,6 +446,59 @@
         ${sessions.length > S.historyCount ? btn('more', 'Mostrar mais', 'small') : ''}</div>`;
   }
 
+  // ---------- medalhas ----------
+  const medalDate = d => new Intl.DateTimeFormat('pt-BR', Object.assign({ day: 'numeric', month: 'long' }, d.slice(0, 4) === E.today().slice(0, 4) ? {} : { year: 'numeric' })).format(E.toDate(d));
+  const NEED = { first: 'Faça um treino', week1: 'Cumpra uma semana', evo: 'Evolua em um exercício', t10: '10 treinos', streak4: '4 semanas seguidas', cycle: '6 semanas na mesma ficha', t50: '50 treinos', back: 'Voltar após 14 dias', t100: '100 treinos' };
+  const progressText = (id, [have, need]) => need > 1 ? have + ' de ' + need + (id === 'cycle' || id === 'streak4' ? ' semanas' : ' treinos') : 'Ainda por conquistar';
+  // Calcular exige percorrer o histórico inteiro: guarda o resultado enquanto os treinos não mudam.
+  let cache = {};
+  function status(S) {
+    const key = [S.plan.id, S.plan.days, E.today()].join();
+    if (cache.sessions !== S.sessions || cache.length !== S.sessions.length || cache.key !== key) cache = { sessions: S.sessions, length: S.sessions.length, key, value: E.medalStatus(S.sessions, S.plan.days, S.plan.id) };
+    return cache.value;
+  }
+  function medals(S) {
+    const A = root.Art, st = status(S), earned = S.medals ? S.medals.earned : st.earned;
+    const order = id => A.MEDALS.findIndex(m => m.id === id);
+    const got = A.MEDALS.map(m => m.id).filter(id => earned[id]);
+    const latest = got.slice().sort((a, b) => earned[b].localeCompare(earned[a]) || order(b) - order(a))[0];
+    const locked = A.MEDALS.map(m => m.id).filter(id => !earned[id]);
+    // "De volta" não se busca de propósito: não vira a próxima meta.
+    const next = locked.filter(id => id !== 'back').sort((a, b) => st.progress[b][0] / st.progress[b][1] - st.progress[a][0] / st.progress[a][1] || order(a) - order(b))[0];
+    const C = 2 * Math.PI * 45;
+    const cell = (id, small) => `<button type="button" class="medal" data-act="medal" data-id="${id}" data-k="medal-${id}"><span class="coin ${small ? 'small' : ''}" data-pop>${A.coin(id, { locked: !earned[id] })}</span><b>${A.BY_ID[id].name}</b><small>${earned[id] ? medalDate(earned[id]) : /^t\d/.test(id) ? st.progress[id].join(' de ') : NEED[id]}</small></button>`;
+    return `<header class="row between"><h1>Medalhas</h1><span class="tag">${got.length} de ${A.MEDALS.length}</span></header>
+      ${latest ? `<section class="hero-medal"><button type="button" data-act="medal" data-id="${latest}" data-k="medal-hero" aria-label="Ver de perto: ${A.BY_ID[latest].name}">${A.coin3d(latest, medalDate(earned[latest]))}</button>
+        <h2 data-rise>${A.BY_ID[latest].name}</h2><p class="muted" data-rise>Conquistada em ${medalDate(earned[latest])}. Toque para ver de perto.</p></section>`
+        : '<section class="panel stack"><p>Sua primeira medalha chega no primeiro treino salvo.</p></section>'}
+      ${next ? `<button type="button" class="panel next" data-act="medal" data-id="${next}" data-k="medal-next" data-rise><span class="ring"><svg viewBox="0 0 96 96" aria-hidden="true"><circle cx="48" cy="48" r="45"/><circle class="go" data-ring cx="48" cy="48" r="45" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - st.progress[next][0] / st.progress[next][1])}"/></svg><span>${A.coin(next, { locked: true })}</span></span>
+        <span class="grow"><span class="muted">Próxima</span><br><b class="next-name">${A.BY_ID[next].name}</b><br><span class="muted">${progressText(next, st.progress[next])}</span></span>${CHEV}</button>` : ''}
+      ${got.length ? `<section class="panel stack" data-rise><h3>Conquistadas</h3><div class="shelf">${got.map(id => cell(id)).join('')}</div></section>` : ''}
+      ${locked.length ? `<section class="panel stack" data-rise><h3>Ainda por vir</h3><div class="shelf">${locked.map(id => cell(id, true)).join('')}</div></section>` : ''}`;
+  }
+  function medalDetail(S, id) {
+    const A = root.Art, m = A.BY_ID[id], st = status(S), date = S.medals ? S.medals.earned[id] : st.earned[id], [have, need] = st.progress[id];
+    return `<div class="detail" role="dialog" aria-modal="true" aria-label="${m.name}">
+      ${date ? `<div class="drag">${A.coin3d(id, medalDate(date))}</div>` : `<div class="flat">${A.coin(id, { locked: true, detail: true })}</div>`}
+      <h2>${m.name}</h2><p>${m.text}</p>
+      ${date ? `<p class="muted">Conquistada em ${medalDate(date)}.<br>Arraste para os lados para girar.</p>`
+        : `<p class="muted">${progressText(id, [have, need])}</p>${need > 1 ? `<div class="meter"><span style="transform:scaleX(${have / need})"></span></div>` : ''}`}
+      <button type="button" class="btn quiet" data-act="layer-close">Fechar</button></div>`;
+  }
+  // Uma apresentação só, com todas as medalhas novas: a mais difícil em destaque.
+  function celebration(S, ids) {
+    const A = root.Art, main = ids[ids.length - 1], m = A.BY_ID[main], rest = ids.slice(0, -1);
+    const title = ids.length > 1 ? ids.length + ' medalhas conquistadas' : 'Medalha conquistada';
+    return `<div class="cele" role="dialog" aria-modal="true" aria-label="${title}: ${ids.map(i => A.BY_ID[i].name).join(', ')}">
+      <div class="beam"></div>
+      <p class="kicker">${title}</p>
+      ${A.coin3d(main, medalDate(S.medals.earned[main]))}
+      <h2>${m.name}</h2><p class="line">${m.text}</p>
+      ${rest.length ? `<ul class="others">${rest.map(i => `<li><span class="coin">${A.coin(i)}</span><small>${A.BY_ID[i].name}</small></li>`).join('')}</ul>` : ''}
+      <button type="button" class="btn primary block big-btn" data-act="layer-close">Continuar</button>
+      <canvas class="chalk" aria-hidden="true"></canvas></div>`;
+  }
+
   // ---------- você ----------
   function you(S) {
     const p = S.profile;
@@ -469,9 +522,10 @@
     hoje: '<path d="M6 8v8M3 10v4M18 8v8M21 10v4M6 12h12"/>',
     fichas: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3h6v3H9zM9 11h6M9 15h4"/>',
     evolucao: '<path d="M4 19h16M5 15l4-5 4 3 6-7"/>',
+    medalhas: '<circle cx="12" cy="15" r="6"/><path d="M8.5 10L5 3h5l2 5 2-5h5l-3.5 7M12 13v4"/>',
     voce: '<circle cx="12" cy="8" r="4"/><path d="M5 20c1-4 4-6 7-6s6 2 7 6"/>'
   };
-  const tabs = current => `<nav class="tabs" aria-label="Principal"><div>${[['hoje', 'Hoje'], ['fichas', 'Ficha'], ['evolucao', 'Evolução'], ['voce', 'Você']].map(([k, v]) => `<a href="#${k}" ${current === k ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>${v}</a>`).join('')}</div></nav>`;
+  const tabs = current => `<nav class="tabs" aria-label="Principal"><div>${[['hoje', 'Hoje'], ['fichas', 'Ficha'], ['evolucao', 'Evolução'], ['medalhas', 'Medalhas'], ['voce', 'Você']].map(([k, v]) => `<a href="#${k}" ${current === k ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>${v}</a>`).join('')}</div></nav>`;
 
-  root.Views = { esc, nf, fmtDate, rest, btn, choice, barbell, onboarding, preview, today, workout, plans, progress, you, tabs, doneLabel, range, QUESTIONS, screeningDone, clock, stale };
+  root.Views = { medals, medalDetail, celebration, esc, nf, fmtDate, rest, btn, choice, barbell, onboarding, preview, today, workout, plans, progress, you, tabs, doneLabel, range, QUESTIONS, screeningDone, clock, stale };
 })(window);

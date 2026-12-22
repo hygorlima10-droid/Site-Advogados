@@ -31,7 +31,7 @@
     const cache = local.get('cache'), active = local.get('active');
     if (!cache || !cache.profile || !cache.plan || !active) { offline = false; return null; }
     const sessions = (cache.sessions || []).concat((local.get('pending') || []).filter(p => !(cache.sessions || []).some(s => s.id === p.id)));
-    return { profile: cache.profile, plan: cache.plan, active, sessions };
+    return { profile: cache.profile, plan: cache.plan, active, sessions, medals: cache.medals };
   }
 
   async function init(errorHandler, localOnly) {
@@ -58,10 +58,12 @@
   const sessionsRef = () => db.collection(base + '/log/sessions');
 
   async function load() {
-    if (!db) return { profile: local.get('profile'), plan: local.get('plan'), active: local.get('active'), sessions: local.get('sessions') || [] };
-    const [profile, plan, active, snap] = await Promise.all([
+    if (!db) return { profile: local.get('profile'), plan: local.get('plan'), active: local.get('active'), sessions: local.get('sessions') || [], medals: local.get('medals') };
+    // Falha ao ler as medalhas não trava o app: ficam desconhecidas e nada é gravado por cima.
+    const [profile, plan, active, snap, medals] = await Promise.all([
       readDoc('profile'), readDoc('plan'), readDoc('active'),
-      timeout(sessionsRef().orderBy('date', 'desc').limit(1000).get(), 15000)
+      timeout(sessionsRef().orderBy('date', 'desc').limit(1000).get(), 15000),
+      readDoc('medals').catch(() => undefined)
     ]);
     if (snap.empty && snap.metadata && snap.metadata.fromCache) throw new Error('unconfirmed');
     const sessions = snap.docs.map(d => clone(d.data()));
@@ -76,8 +78,9 @@
     if (mine && (!active || (mine.updatedAt || 0) > (active.updatedAt || 0))) draft = mine;
     const cleared = local.get('cleared') || 0;
     if (draft && (sessions.some(s => s.id === draft.id) || (draft.updatedAt || 0) <= cleared)) draft = null;
-    local.set('cache', { profile, plan, sessions: sessions.slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 60) });
-    return { profile, plan, active: draft, sessions };
+    const kept = medals === undefined ? (local.get('cache') || {}).medals : medals;
+    local.set('cache', { profile, plan, medals: kept, sessions: sessions.slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 60) });
+    return { profile, plan, active: draft, sessions, medals };
   }
 
   function write(path, run) {
@@ -124,6 +127,7 @@
   }
   const saveProfile = p => saveDoc('profile', p);
   const savePlan = p => saveDoc('plan', p);
+  const saveMedals = m => saveDoc('medals', m);
   function saveActive(draft) {
     const stamp = Date.now();
     if (draft) draft.updatedAt = stamp;
@@ -156,15 +160,15 @@
     return write('s/' + id, () => sessionsRef().doc(id).delete());
   }
   async function deleteAll(sessions) {
-    ['profile', 'plan', 'active', 'sessions', 'pending', 'cache', 'cleared'].forEach(k => local.set(k, null));
+    ['profile', 'plan', 'active', 'medals', 'sessions', 'pending', 'cache', 'cleared'].forEach(k => local.set(k, null));
     if (!db) return true;
     let ok = true;
     const snap = await timeout(sessionsRef().limit(1000).get(), 15000);
     const ids = new Set(snap.docs.map(d => d.id).concat(sessions.map(s => s.id)));
     for (const id of ids) ok = (await write('s/' + id, () => sessionsRef().doc(id).delete())) && ok;
-    for (const name of ['profile', 'plan', 'active']) ok = (await write(name, () => db.doc(base + '/' + name).delete())) && ok;
+    for (const name of ['profile', 'plan', 'active', 'medals']) ok = (await write(name, () => db.doc(base + '/' + name).delete())) && ok;
     return ok;
   }
 
-  root.Store = { init, initOffline, retry, mode, saveProfile, savePlan, saveActive, saveSession, deleteSession, deleteAll, downloads: () => downloads };
+  root.Store = { init, initOffline, retry, mode, saveProfile, savePlan, saveMedals, saveActive, saveSession, deleteSession, deleteAll, downloads: () => downloads };
 })(window);

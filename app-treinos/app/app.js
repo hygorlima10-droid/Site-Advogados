@@ -6,7 +6,8 @@
   const $app = document.getElementById('app');
   const $sheet = document.getElementById('sheet-root');
   const $toast = document.getElementById('toast');
-  const TABS = ['hoje', 'fichas', 'evolucao', 'voce'];
+  const $layer = document.getElementById('layer');
+  const TABS = ['hoje', 'fichas', 'evolucao', 'medalhas', 'voce'];
   const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const copy = v => JSON.parse(JSON.stringify(v));
 
@@ -14,7 +15,7 @@
     ready: false, mode: 'local', profile: null, plan: null, sessions: [], active: null,
     tab: 'hoje', inWorkout: false, onb: null, preview: null,
     input: { w: null, r: 10, rir: null }, hint: '', autoSet: null, stale: false, editSet: null, suggestion: null, pick: null,
-    dismissed: new Set(), open: new Set(), historyCount: 10, allRecords: false, editW: null, chartEx: '', chartPoint: null
+    medals: null, dismissed: new Set(), open: new Set(), historyCount: 10, allRecords: false, editW: null, chartEx: '', chartPoint: null
   };
 
   const blankProfile = () => ({ goal1: '', goal2: '', exp: '', intensity: 'moderada', days: 3, minutes: 50, cardio: 15, split: 'auto', equip: 'completa', spare: [], priority: [], avoid: [], deficit: false, superset: true, methods: true, steps: { maq: 5, cabo: 2.5, halter: 2, barra: 2.5 } });
@@ -22,7 +23,7 @@
 
   // ---------- abas com deslize ----------
   // Uma moldura fixa com uma página por aba, cada uma com a própria rolagem.
-  const VIEWS = { hoje: V.today, fichas: V.plans, evolucao: V.progress, voce: V.you };
+  const VIEWS = { hoje: V.today, fichas: V.plans, evolucao: V.progress, medalhas: V.medals, voce: V.you };
   let pager = null, settle = 0, others = 0, tapped = null;
   const paged = () => !!pager && pager.isConnected;
   const pageOf = tab => pager.querySelector(`[data-tab="${tab}"]`);
@@ -103,6 +104,46 @@
     if (same && !same.disabled) same.focus({ preventScroll: true });
     else if (opts.top || key) { const h = scope.querySelector('h1'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } }
     drawTimer();
+    setTimeout(maybeCelebrate, 0);
+  }
+
+  // ---------- medalhas ----------
+  // Conquistada uma vez, não se perde, mesmo que o treino seja apagado depois.
+  function awardMedals() {
+    if (!S.medals || S.mode === 'offline' || !S.plan) return;
+    const { earned } = E.medalStatus(S.sessions, S.plan.days, S.plan.id);
+    const fresh = Object.keys(earned).filter(id => !S.medals.earned[id]);
+    if (!fresh.length) return;
+    fresh.forEach(id => { S.medals.earned[id] = earned[id]; });
+    Store.saveMedals(S.medals);
+  }
+  let holding = false, spin = null, returnTo = null;
+  function maybeCelebrate() {
+    if (holding || !S.medals || !paged() || $sheet.firstChild || $layer.firstChild) return;
+    const ids = E.MEDAL_IDS.filter(id => S.medals.earned[id] && !S.medals.seen[id]);
+    if (!ids.length) return;
+    ids.forEach(id => { S.medals.seen[id] = true; });
+    Store.saveMedals(S.medals);
+    const el = openLayer(V.celebration(S, ids));
+    spin = window.Motion.celebrate(el);
+  }
+  function openLayer(html) {
+    returnTo = document.activeElement;
+    $toast.hidden = true;
+    $layer.innerHTML = html;
+    $app.inert = true;
+    const el = $layer.firstElementChild, button = el.querySelector('button');
+    if (button) button.focus({ preventScroll: true });
+    return el;
+  }
+  function closeLayer() {
+    const el = $layer.firstElementChild;
+    if (!el) return;
+    if (spin) spin.stop();
+    spin = null;
+    $layer.innerHTML = '';
+    $app.inert = false;
+    if (returnTo && document.contains(returnTo)) returnTo.focus({ preventScroll: true });
   }
 
   // ---------- avisos e folhas ----------
@@ -131,7 +172,7 @@
     if (!scrim) return;
     $app.inert = false; sheetHandler = null;
     scrim.classList.add('closing');
-    setTimeout(() => { if ($sheet.firstChild === scrim) $sheet.innerHTML = ''; }, 210);
+    setTimeout(() => { if ($sheet.firstChild === scrim) { $sheet.innerHTML = ''; maybeCelebrate(); } }, 210);
     if (sheetReturn && document.contains(sheetReturn)) sheetReturn.focus({ preventScroll: true });
   }
   const confirmSheet = (title, text, label, yes) => openSheet(title, `<p>${esc(text)}</p>${btn('confirm-yes', label, 'danger block')}`, act => { if (act === 'confirm-yes') { closeSheet(); yes(); } });
@@ -430,6 +471,7 @@
     const after = E.weekStats(S.sessions, S.plan.days), best = E.records([session]);
     const prs = Object.keys(best).filter(id => oldBest[id] && (best[id].w > oldBest[id].w || (best[id].w === oldBest[id].w && best[id].r > oldBest[id].r)));
     S.active = null; S.inWorkout = false; S.tab = 'hoje'; setHash();
+    holding = true; // a comemoração espera o treino ser gravado
     render({ top: true });
     const sum = [session.durationMin ? 'Duração: ' + session.durationMin + ' min.' : '', session.partial ? 'Salvo como incompleto (' + p.pct + '% das séries).' : ''].join(' ').trim();
     const lines = `${sum ? '<p>' + sum + '</p>' : ''}${S.mode === 'offline' ? '<div class="note">Salvo neste aparelho. Vai para a sua conta quando o app abrir com conexão.</div>' : ''}${after.plates > before.plates ? V.barbell(after.plates) + '<div class="note ok"><b>Semana cumprida.</b> ' + (after.plates % 6 === 0 ? 'Barra completa, com seis anilhas.' : after.plates > 6 && after.plates % 6 === 1 ? 'Você começou uma barra nova; as anteriores continuam contadas.' : 'Uma anilha nova entrou na sua barra.') + '</div>' : `<p>${after.done} de ${after.goal} treinos nesta semana.</p>`}
@@ -443,10 +485,13 @@
     if (ok === false && S.mode !== 'cloud' && !S.active) {
       // Nada foi gravado: o treino volta a ficar em andamento.
       S.active = a; S.sessions = S.sessions.filter(x => x.id !== session.id);
-      Store.saveActive(a); closeSheet(); render({ top: true });
+      Store.saveActive(a); closeSheet(); holding = false; render({ top: true });
       return toast('Não foi possível gravar neste aparelho. Libere espaço ou faça um backup.', 'Backup', exportData, 0);
     }
     if (ok !== false && !S.active) Store.saveActive(null); // não apaga um treino começado enquanto salvava
+    if (ok !== false) awardMedals();
+    holding = false;
+    maybeCelebrate();
   }
 
   // ---------- cronômetro ----------
@@ -486,7 +531,7 @@
 
   // ---------- backup ----------
   async function exportData() {
-    const data = JSON.stringify({ app: 'anilha', v: 1, exportedAt: new Date().toISOString(), profile: S.profile, plan: S.plan, sessions: S.sessions }, null, 1);
+    const data = JSON.stringify({ app: 'anilha', v: 1, exportedAt: new Date().toISOString(), profile: S.profile, plan: S.plan, sessions: S.sessions, medals: S.medals || undefined }, null, 1);
     const dl = Store.downloads();
     if (dl) {
       try { await dl.save({ filename: 'anilha-backup-' + E.today() + '.json', data }); return; }
@@ -515,12 +560,14 @@
       S.profile = profile; S.plan = plan; S.onb = null; S.preview = null;
       const ids = new Set(sessions.map(s => s.id));
       S.sessions = S.sessions.filter(s => !ids.has(s.id)).concat(sessions);
+      if (S.medals) S.medals = E.mergeMedals(S.medals, raw.medals);
       S.tab = 'hoje'; setHash(); render({ top: true });
       toast('Restaurando…', null, null, 0);
       let ok = true;
       ok = (await Store.saveProfile(profile)) !== false && ok;
       ok = (await Store.savePlan(plan)) !== false && ok;
       for (const s of sessions) ok = (await Store.saveSession(s)) !== false && ok;
+      if (ok && S.medals) { ok = (await Store.saveMedals(S.medals)) !== false; awardMedals(); render(); }
       if (ok) toast('Backup restaurado.'); else saveError();
     });
   }
@@ -705,6 +752,9 @@
       });
     },
 
+    medal: el => { const el2 = openLayer(V.medalDetail(S, el.dataset.id)); spin = window.Motion.detail(el2); },
+    'layer-close': closeLayer,
+
     unavoid: el => { S.profile.avoid = S.profile.avoid.filter(i => i !== el.dataset.ex); persistProfile(); render(); },
     export: exportData,
     wipe: () => confirmSheet('Apagar tudo', 'Perfil, ficha e todo o histórico serão apagados. Não dá para desfazer. Se quiser guardar, faça um backup antes.', 'Apagar tudo', async () => {
@@ -712,7 +762,7 @@
       let ok = false;
       try { ok = await Store.deleteAll(S.sessions); } catch (e) { ok = false; }
       if (!ok) return saveError();
-      Object.assign(S, { profile: null, plan: null, sessions: [], active: null, inWorkout: false, tab: 'hoje', onb: newOnboarding('welcome') });
+      Object.assign(S, { profile: null, plan: null, sessions: [], medals: E.cleanMedals(null), active: null, inWorkout: false, tab: 'hoje', onb: newOnboarding('welcome') });
       $toast.hidden = true; setHash(); render({ top: true });
     })
   };
@@ -726,6 +776,7 @@
     if (act === 'toast-action') { $toast.hidden = true; if (toastAction) toastAction(); return; }
     if (act === 'sheet-close') return closeSheet();
     if (act === 'sheet-bg') { if (ev.target === el) closeSheet(); return; }
+    if (act === 'layer-close') return closeLayer();
     if ($sheet.contains(el)) { if (sheetHandler) sheetHandler(act, el); return; }
     seeing(el);
     if (actions[act]) actions[act](el);
@@ -777,10 +828,11 @@
     if (el.name !== 'w' && el.name !== 'r') onField(el);
   });
   document.addEventListener('keydown', ev => {
-    if (!$sheet.firstChild) return;
-    if (ev.key === 'Escape') return closeSheet();
+    const top = $layer.firstChild ? $layer : $sheet.firstChild ? $sheet : null;
+    if (!top) return;
+    if (ev.key === 'Escape') return top === $layer ? closeLayer() : closeSheet();
     if (ev.key === 'Tab') {
-      const f = [...$sheet.querySelectorAll('button:not(:disabled),input,textarea,select')];
+      const f = [...top.querySelectorAll('button:not(:disabled),input,textarea,select')];
       const first = f[0], last = f[f.length - 1];
       if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
       else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
@@ -807,6 +859,7 @@
       S.plan = E.cleanPlan(data.plan);
       S.sessions = (data.sessions || []).map(E.cleanSession).filter(Boolean);
       S.active = E.cleanActive(data.active);
+      S.medals = data.medals === undefined && S.mode === 'cloud' ? null : E.cleanMedals(data.medals);
       S.inWorkout = false; S.stale = false;
       if (S.plan && data.plan && !data.plan.cycle) persistPlan();
     } catch (e) {
@@ -824,6 +877,8 @@
     if (!S.profile || !S.plan) S.onb = newOnboarding('welcome', S.profile);
     // Uma nova versão da página recarrega a tela: devolve o que estava sendo preenchido.
     if (saved && saved.onb && saved.onb.profile) S.onb = saved.onb;
+    // Na primeira abertura com medalhas, o que já foi merecido entra de uma vez.
+    awardMedals();
     // Fechar o app não encerra o treino: reabre direto nele, a menos que a pessoa tenha saído de propósito.
     if (S.active && !S.onb && E.canTrain(S.profile, S.plan) === 'ok' && !checkStale() && !S.active.minimized) { S.inWorkout = true; prepare(); }
     render();

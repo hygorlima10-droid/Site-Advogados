@@ -172,7 +172,7 @@ details>summary::after{content:'';width:9px;height:9px;border-right:2px solid;bo
 details[open]>summary::after{transform:rotate(225deg)}
 
 .tabs{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;justify-content:center;padding:8px 12px calc(8px + env(safe-area-inset-bottom))}
-.tabs>div{display:grid;grid-template-columns:repeat(4,1fr);width:100%;max-width:536px;background:var(--raised);border:1px solid var(--line);border-radius:20px;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);padding:5px}
+.tabs>div{display:grid;grid-template-columns:repeat(5,1fr);width:100%;max-width:536px;background:var(--raised);border:1px solid var(--line);border-radius:20px;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);padding:5px}
 .tabs a{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:52px;justify-content:center;text-decoration:none;color:var(--ink-2);font-size:12.5px;font-weight:600;border-radius:15px}
 .tabs a[aria-current=page]{background:var(--glass-2);color:var(--ink)}
 .tabs svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -228,3 +228,60 @@ table.data th:last-child,table.data td:last-child{text-align:right}
 .edit-row{display:flex;justify-content:flex-end;padding-bottom:4px}
 .more{margin-top:-6px;text-align:center}
 .sheet>.row .btn.quiet{border-color:transparent}
+
+/* Medalhas. O brilho fica nelas; o resto da tela é vidro quieto. */
+.coin-svg{display:block;width:100%;height:auto}
+.coin-svg .num,.c3d .num{font-family:var(--display);font-weight:700}
+.legend{font:700 12.5px var(--display)}
+.engrave{font-family:var(--display);font-weight:700;fill:#000;fill-opacity:.62}
+.engrave.small{font-size:11px;letter-spacing:.8px}
+.hero-medal{text-align:center;--size:200px}
+.hero-medal>button{display:block;margin:0 auto 18px;border:0;background:none;padding:0}
+.next{display:flex;gap:16px;align-items:center;width:100%;text-align:left}
+.next-name{font:700 19px/1.2 var(--display)}
+.ring{position:relative;width:92px;height:92px;flex:none}
+.ring>svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}
+.ring>svg circle{fill:none;stroke-width:5;stroke:var(--glass-2)}
+.ring>svg circle.go{stroke:var(--ok);stroke-linecap:round}
+.ring>span{position:absolute;inset:9px}
+.shelf{display:grid;grid-template-columns:repeat(3,1fr);gap:14px 8px}
+.medal{border:0;background:none;padding:0;text-align:center;min-width:0}
+.medal .coin{display:block;width:100%;max-width:92px;margin:0 auto 6px;border-radius:50%;box-shadow:0 10px 20px -10px rgba(0,0,0,.8)}
+.medal .coin.small{max-width:66px}
+.medal b{display:block;font:700 16px/1.15 var(--display)}
+.medal small{display:block;color:var(--ink-2);font-size:12.5px;line-height:1.25}
+.meter{width:220px;height:8px;border-radius:9px;background:var(--glass-2);overflow:hidden}
+.meter span{display:block;height:100%;background:var(--ok);transform-origin:left}
+
+/* Medalha em 3D. Nada de filter, overflow ou opacity nos elementos que giram. */
+.c3d{position:relative;width:var(--size,200px);height:var(--size,200px);margin:0 auto;perspective:900px}
+.c-floor{position:absolute;left:12%;right:12%;bottom:-6%;height:12%;background:radial-gradient(50% 50% at 50% 50%,rgba(0,0,0,.6),transparent)}
+.c-fall,.c-spin{position:absolute;inset:0;transform-style:preserve-3d;-webkit-transform-style:preserve-3d}
+.c-face,.c-edge{position:absolute;inset:0}
+.c-face svg,.c-edge svg{display:block;width:100%;height:100%}
+.c-face{-webkit-backface-visibility:hidden;backface-visibility:hidden}
+.c-face.front{transform:translateZ(7px)}
+.c-face.backside{transform:rotateY(180deg) translateZ(7px)}
+.glare{position:absolute;inset:1%;border-radius:50%;overflow:hidden;pointer-events:none}
+.sheen{position:absolute;top:-20%;bottom:-20%;left:0;width:36%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent);transform:translateX(-160%) rotate(24deg)}
+
+/* Detalhe e comemoração: tela cheia, por cima de tudo */
+.detail,.cele{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:calc(20px + env(safe-area-inset-top)) 22px calc(20px + env(safe-area-inset-bottom));background:linear-gradient(165deg,var(--bg-1),var(--bg-2) 52%,var(--bg-3))}
+.detail::before,.cele::before{content:'';margin-top:auto}
+.detail::after,.cele::after{content:'';margin-bottom:auto}
+.detail,.cele,.medal,.c3d,.tabs{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.detail{--size:min(260px,68vw)}
+.cele{--size:min(230px,60vw,32vh)}
+.detail .drag{touch-action:none;cursor:grab;margin-bottom:20px}
+.detail .flat{width:var(--size);margin-bottom:20px}
+.detail p,.cele p{max-width:32ch}
+.detail .btn{margin-top:12px;min-width:200px;border-color:var(--line)}
+.cele .kicker{font:700 19px var(--display);margin-bottom:8px}
+.cele .c3d{margin-bottom:16px}
+.cele .btn{max-width:340px;margin-top:10px}
+.others{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;justify-content:center;gap:8px;max-width:360px}
+.others li{width:64px}
+.others .coin{display:block;width:44px;margin:0 auto}
+.others small{display:block;font-size:12.5px;line-height:1.15;color:var(--ink-2)}
+.beam{position:absolute;top:0;bottom:0;left:0;width:46%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.12),transparent);transform:translateX(-160%) rotate(14deg);pointer-events:none}
+.chalk{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}

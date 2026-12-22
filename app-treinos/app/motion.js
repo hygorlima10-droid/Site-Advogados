@@ -2,5 +2,118 @@
 (function (root) {
   'use strict';
   const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-  root.Motion = { reduced };
+  const $ = (s, r) => r.querySelector(s), $$ = (s, r) => [...r.querySelectorAll(s)];
+  const OUT = 'cubic-bezier(.23,1,.32,1)';
+  const anim = (el, frames, opts) => el.animate(frames, { easing: OUT, fill: 'backwards', ...opts });
+
+  // Reflexo que atravessa a face da medalha.
+  function sweep(coin, delay) {
+    $$('.sheen', coin).forEach(r => r.animate([{ transform: 'translateX(-160%) rotate(24deg)' }, { transform: 'translateX(380%) rotate(24deg)' }], { duration: 850, delay, easing: 'cubic-bezier(.45,.05,.3,1)' }));
+  }
+  function introCoin(coin) {
+    if (!coin || reduced() || !coin.animate) return;
+    anim($('.c-spin', coin), [{ transform: 'rotateY(-200deg)' }, { transform: 'rotateY(0deg)' }], { duration: 1300, delay: 120, easing: 'cubic-bezier(.16,.8,.22,1)' });
+    sweep(coin, 700);
+  }
+
+  // Girar a medalha com o dedo, com inércia; parar o dedo antes de soltar não dá impulso.
+  function spinner(coin) {
+    let y = 0, x = 0, vy = 0, last = null, raf = 0, movedAt = 0;
+    const spin = $('.c-spin', coin), sheens = $$('.sheen', coin);
+    const apply = () => {
+      spin.style.transform = `rotateX(${x}deg) rotateY(${y}deg)`;
+      const s = (((y * 1.9) % 360) + 360) % 360 / 360 * 540 - 160;
+      sheens.forEach(r => { r.style.transform = `translateX(${s}%) rotate(24deg)`; });
+    };
+    // Sempre para com uma das faces de frente.
+    const rest = () => {
+      const target = Math.round(y / 180) * 180;
+      const step = () => {
+        vy = (vy + (target - y) * .06) * .82; y += vy; x *= .85;
+        apply();
+        if (Math.abs(target - y) > .3 || Math.abs(vy) > .3) raf = requestAnimationFrame(step); else { y = target; x = 0; apply(); }
+      };
+      raf = requestAnimationFrame(step);
+    };
+    const glide = () => { vy *= .955; y += vy; apply(); if (Math.abs(vy) > 3) raf = requestAnimationFrame(glide); else rest(); };
+    coin.addEventListener('pointerdown', e => { if (last) return; cancelAnimationFrame(raf); spin.getAnimations().forEach(a => a.cancel()); last = e; vy = 0; movedAt = 0; coin.setPointerCapture(e.pointerId); });
+    coin.addEventListener('pointermove', e => {
+      if (!last || e.pointerId !== last.pointerId) return;
+      vy = (e.clientX - last.clientX) * .8; y += vy; movedAt = e.timeStamp; x = Math.max(-28, Math.min(28, x - (e.clientY - last.clientY) * .3)); last = e; apply();
+    });
+    const up = e => { if (!last || e.pointerId !== last.pointerId) return; last = null; if (e.timeStamp - movedAt > 80) vy = 0; glide(); };
+    coin.addEventListener('pointerup', up); coin.addEventListener('pointercancel', up);
+    return { stop: () => cancelAnimationFrame(raf) };
+  }
+  function detail(el) {
+    const coin = $('.c3d', el);
+    if (!reduced()) anim(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 220 });
+    if (!coin) return null;
+    if (!reduced()) anim($('.drag', el), [{ transform: 'scale(.86)' }, { transform: 'scale(1)' }], { duration: 420 });
+    introCoin(coin);
+    return spinner(coin);
+  }
+
+  // Pó de magnésio no impacto.
+  function chalk(canvas, x, y) {
+    const dpr = Math.min(2, devicePixelRatio || 1), W = canvas.clientWidth, H = canvas.clientHeight;
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    const g = canvas.getContext('2d'); g.scale(dpr, dpr);
+    const dust = Array.from({ length: 170 }, (_, i) => {
+      const side = i % 2 ? 1 : -1, sp = 1.5 + Math.random() * 7;
+      return { x: x + side * Math.random() * 95, y: y - 6 + Math.random() * 22, vx: side * sp * (.6 + Math.random() * 1.4), vy: -Math.random() * 6 + 1, r: .5 + Math.random() * Math.random() * 2.4, life: 450 + Math.random() * 800 };
+    });
+    const puffs = Array.from({ length: 10 }, (_, i) => ({ x: x + (i - 4.5) * 22, y: y + Math.random() * 14, r: 22 + Math.random() * 26, vx: (i - 4.5) * .7, life: 650 + Math.random() * 350 }));
+    const t0 = performance.now();
+    const frame = t => {
+      const age = t - t0;
+      g.clearRect(0, 0, W, H);
+      puffs.forEach(p => {
+        const k = age / p.life; if (k >= 1 || k < 0) return;
+        const r = p.r * (1 + k * 2.2), px = p.x + p.vx * age / 16;
+        const grad = g.createRadialGradient(px, p.y, 0, px, p.y, r);
+        grad.addColorStop(0, `rgba(235,240,250,${.22 * (1 - k)})`); grad.addColorStop(1, 'rgba(235,240,250,0)');
+        g.fillStyle = grad; g.beginPath(); g.arc(px, p.y, r, 0, 7); g.fill();
+      });
+      dust.forEach(p => {
+        const k = age / p.life; if (k >= 1 || k < 0) return;
+        p.vx *= .93; p.vy = p.vy * .95 + .12; p.x += p.vx; p.y += p.vy;
+        g.fillStyle = `rgba(245,248,255,${.85 * (1 - k)})`; g.beginPath(); g.arc(p.x, p.y, p.r * (1 - k * .5), 0, 7); g.fill();
+      });
+      if (age < 1300 && canvas.isConnected) requestAnimationFrame(frame); else g.clearRect(0, 0, W, H);
+    };
+    requestAnimationFrame(frame);
+  }
+
+  // Comemoração: a medalha cai girando, bate, levanta pó. Um toque pula a animação.
+  function celebrate(el) {
+    const coin = $('.c3d', el);
+    if (reduced() || !el.animate) return spinner(coin);
+    const running = [];
+    const run = (target, frames, opts) => running.push(anim(target, frames, { fill: 'both', ...opts }));
+    const fall = $('.c-fall', coin), IMPACT = 640;
+    run(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
+    run(fall, [{ transform: 'translateY(-75vh)' }, { transform: 'translateY(0)' }], { duration: 480, delay: 160, easing: 'cubic-bezier(.5,0,.85,.5)' });
+    running.push(fall.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-20px)' }, { transform: 'translateY(0)' }, { transform: 'translateY(-5px)' }, { transform: 'translateY(0)' }], { duration: 420, delay: IMPACT, easing: 'ease-in-out' }));
+    run($('.c-spin', coin), [{ transform: 'rotateY(-900deg)' }, { transform: 'rotateY(0deg)' }], { duration: 1500, delay: 160, easing: 'cubic-bezier(.12,.72,.18,1)' });
+    run($('.c-floor', coin), [{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 480, delay: 160 });
+    $$('.kicker,h2,.line,.others,.btn', el).forEach((node, i) => run(node, [{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], { duration: 400, delay: 760 + i * 140 }));
+    running.push($('.beam', el).animate([{ transform: 'translateX(-160%) rotate(14deg)' }, { transform: 'translateX(340%) rotate(14deg)' }], { duration: 1100, delay: 900, easing: 'cubic-bezier(.45,.05,.3,1)' }));
+    sweep(coin, 1150);
+    let hit = false;
+    const impact = () => {
+      if (hit || !el.isConnected) return;
+      hit = true;
+      const r = coin.getBoundingClientRect();
+      chalk($('.chalk', el), r.left + r.width / 2, r.bottom - 14);
+      el.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(6px)' }, { transform: 'translateY(-3px)' }, { transform: 'translateY(0)' }], { duration: 240, composite: 'add' });
+      if (navigator.vibrate) navigator.vibrate(30);
+    };
+    const timer = setTimeout(impact, IMPACT);
+    el.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; clearTimeout(timer); hit = true; running.forEach(a => { try { a.finish(); } catch (err) { /* já terminou */ } }); }, { once: true });
+    const drag = spinner(coin);
+    return { stop() { clearTimeout(timer); drag.stop(); } };
+  }
+
+  root.Motion = { reduced, sweep, introCoin, detail, celebrate };
 })(window);
