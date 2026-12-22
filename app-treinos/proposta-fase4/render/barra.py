@@ -180,21 +180,23 @@ a, b = wc(S, co, Vector((0, 0, 0))), wc(S, co, Vector((1, 0, 0)))
 json.dump({'axis': [(b.x - a.x), -(b.y - a.y) * 166 / 400], 'origin': [a.x, 1 - a.y], 'tips': tips, 'xs': XS}, open(OUT + '/geo.json', 'w'))
 def show(objs, on, hold=False):
     for o in objs: o.hide_render = not on; o.is_holdout = hold
+def ghost(objs, on=True):   # fora da câmera, mas ainda faz sombra e reflexo
+    for o in objs: o.hide_render = False; o.is_holdout = False; o.visible_camera = not on
+every = bar + cols + [o for p in plates for o in p]
 for j in JOBS:
     k, n = j[0], int(j[1:])
-    show(bar, k not in 'PC'); floor.is_shadow_catcher = k in 'SN'; floor.visible_camera = k in 'SN'   # peças soltas ainda refletem o chão
-    if k in 'SN':
-        for i in range(6):
-            show(plates[i], i < n)
-            if i < n - 1: show(plates[i][2:], False)   # letras encobertas pela anilha seguinte
-        put_collar(tips[n]); show(cols, k == 'S' and n > 0)
-    if k == 'P':
-        for i in range(6): show(plates[i], i == n)
-        show(cols, False)
-    if k == 'B':
-        for i in range(6): show(plates[i], False)
-        show(cols, False)
-    if k == 'C':
-        for i in range(6): show(plates[i], False)
-        put_collar(tips[6]); show(cols, True)
+    for o in every: o.visible_camera = True; o.hide_render = True; o.is_holdout = False
+    S.render.resolution_percentage = 50 if k in 'FGK' else 100
+    fl = k in 'SNFGK'; floor.is_shadow_catcher = fl; floor.visible_camera = fl; floor.hide_render = False
+    loaded = [o for i in range(min(n, 6)) for o in (plates[i] if i == n - 1 or k == 'O' else plates[i][:2])]
+    if k in 'SN': show(bar + loaded, True)                              # foto completa (S com presilha)
+    if k == 'O': show(bar + loaded, True)                                # n anilhas, sem chão
+    if k == 'B': show(bar, True)
+    if k == 'P': ghost(bar + [o for i in range(n) for o in plates[i]]); show(plates[n], True)   # só a anilha n, iluminada na cena
+    if k == 'V': ghost(loaded); show(bar, True)                          # só a barra, com o reflexo das n anilhas
+    if k == 'C': ghost(bar + loaded); put_collar(tips[n]); show(cols, True)
+    if k == 'F': ghost(bar + loaded)                                     # só a sombra no chão, n anilhas
+    if k == 'G': ghost(bar + plates[n])                                  # só a sombra no chão, anilha n sozinha
+    if k == 'K': ghost(bar + loaded + cols); put_collar(tips[n])
+    if k == 'S' and n: put_collar(tips[n]); show(cols, True)
     S.render.filepath = f'{OUT}/{j}.png'; bpy.ops.render.render(write_still=True)

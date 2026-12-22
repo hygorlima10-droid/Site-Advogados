@@ -3,7 +3,7 @@
    Um único contexto WebGL serve o app inteiro; cada medalha na tela é um canvas 2D que recebe a cópia. */
 (function (root) {
   'use strict';
-  const N = 768, SPAN = 1.02, HMAX = .075;            // mapa de relevo; raio da medalha = 1
+  const N = 768, SPAN = 1.02, HMAX = .064;            // mapa de relevo; raio da medalha = 1
   const FONT = '"Barlow Condensed","Arial Narrow",sans-serif';
   const VIEW = 1.26;                                    // o canvas é 26% maior que a medalha
   const METAL = { bronze: [.76, .345, .155], steel: [.70, .725, .77], gold: [1.0, .665, .215], iron: [.115, .14, .185] };
@@ -135,16 +135,18 @@ in vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }`;
   const FS = `#version 300 es
 precision highp float;
 uniform sampler2D f0, f1, b0, b1;
-uniform mat3 M; uniform float res, lod, locked; uniform vec3 F0, EN; uniform int AA; uniform vec2 light;
+uniform highp sampler3D sky; uniform sampler2D noise;
+uniform mat3 M; uniform float res, lod, locked; uniform vec3 F0, EN;
 out vec4 frag;
 const float T = .082, H = ${HMAX.toFixed(4)}, D = 5.0, PI = 3.14159265;
-float side;
+float side, fineArea;
 vec2 uv(vec2 p){ return vec2(p.x * side, -p.y) / ${(2 * SPAN).toFixed(3)} + .5; }
 vec4 t0(vec2 p){ return side > 0. ? textureLod(f0, uv(p), lod) : textureLod(b0, uv(p), lod); }
 vec4 t1(vec2 p){ return side > 0. ? textureLod(f1, uv(p), lod) : textureLod(b1, uv(p), lod); }
 float ht(vec2 p){ return t0(p).b * H; }
 float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.), f.x), f.y); }
+float vn(vec2 p){ vec2 i = floor(p), f = p - i; f = f * f * (3. - 2. * f); return textureLod(noise, (i + f + .5) / 256., 0.).r; }
+//SKY
 // Painel de luz retangular visto na direção d; r borra as bordas como faria um metal menos polido.
 float panel(vec3 d, vec3 c, vec3 up, vec2 s, float r){
   c = normalize(c); float k = dot(d, c); if (k <= .02) return 0.;
@@ -153,8 +155,7 @@ float panel(vec3 d, vec3 c, vec3 up, vec2 s, float r){
   float area = min(1., (s.x * s.y) / ((s.x + r * .5) * (s.y + r * .5)));
   return e.x * e.y * mix(1., area, .6);
 }
-vec3 env(vec3 d, float r){
-  d = normalize(d + vec3(-light, 0.));
+vec3 studio(vec3 d, float r){
   vec3 c = mix(vec3(.018, .028, .036), vec3(.16, .19, .22), smoothstep(-.7, .9, d.y));
 float g = dot(d, vec3(-.548, .548, .632));
   c += vec3(1.02, 1., .97) * (.10 * smoothstep(-.1, .7, d.z) + 1.02 * pow(smoothstep(.70 - r * .6, 1.03, g), 1.8));   // difusor grande, do alto à esquerda
@@ -165,18 +166,25 @@ float g = dot(d, vec3(-.548, .548, .632));
   c += vec3(.30, .27, .24) * panel(d, vec3(.1, -1., .5), vec3(0, 0, 1), vec2(.9, .22), .2 + r);
   return c;
 }
+//ENDSKY
+// O estúdio já vem calculado numa textura (direção em octaedro x aspereza): uma leitura em vez de cinco painéis.
+vec3 env(vec3 d, float r){
+  d /= abs(d.x) + abs(d.y) + abs(d.z);
+  vec2 o = d.z >= 0. ? d.xy : (1. - abs(d.yx)) * vec2(d.x >= 0. ? 1. : -1., d.y >= 0. ? 1. : -1.);
+  vec3 c = textureLod(sky, vec3(o * .5 + .5, (sqrt(r / .45) * 11. + .5) / 12.), 0.).rgb; return c * c * 6.;
+}
 // Raio rasante sobre o relevo: devolve quanto do caminho está livre.
 float open(vec3 p, vec3 d, float jit){
   if (d.z <= 0.02) return .25;
-  float o = 1., tm = min((H - p.z) / d.z, .30);
-  for (int i = 0; i < 9; i++) { float t = tm * (float(i) + jit) / 9.; vec3 q = p + d * t; o = min(o, 1. - smoothstep(.0, .012, ht(q.xy) - q.z)); }
+  float o = 1., tm = min((H - p.z) / d.z, .30), n = clamp(ceil(tm * 45.), 2., 9.);
+  for (int i = 0; i < int(n); i++) { float t = tm * (float(i) + jit) / n; vec3 q = p + d * t; o = min(o, 1. - smoothstep(.0, .012, ht(q.xy) - q.z)); }
   return o;
 }
 vec3 metalShade(vec3 p, vec3 n, vec3 v, vec3 br, float rough, float ao, float occ, vec3 base){
   // riscos finos de escovação: o reflexo se espalha atravessado a eles
   vec3 s = vec3(0.); float wsum = 0.;
-  for (int i = -2; i <= 2; i++) {
-    float k = float(i), w = exp(-k * k * .28); vec3 nn = normalize(n + br * k * rough * .55);
+  for (int i = -1; i <= 1; i++) {
+    float k = float(i) * 1.5, w = i == 0 ? 1. : .72; vec3 nn = normalize(n + br * k * rough * .55);
     s += env(M * reflect(-v, nn), rough * .55) * w; wsum += w;
   }
   s /= wsum;
@@ -192,8 +200,9 @@ vec3 faceShade(vec3 p, vec3 v){
   vec3 rad = vec3(p.xy / max(r, 1e-3), 0.), tan_ = vec3(-rad.y, rad.x, 0.);
   vec3 n = vec3(nxy, sqrt(max(.02, 1. - dot(nxy, nxy))));
   p.z = a.b * H;
+  fineArea = max(max(step(.012, dot(nxy, nxy)), step(abs(metal - .5), .49)), float(r > .985 || side < 0. && b.g > .01 && b.g < .99));
   // metal
-  float fine = vn(vec2(r * 260., th * 3.)) - .5, spot = vn(p.xy * 9.) - .5, grain = vn(p.xy * 170.) - .5;
+  float fine = vn(vec2(r * 190., th * 3.)) - .5, spot = vn(p.xy * 9.) - .5, grain = vn(p.xy * 170.) - .5;
   bool rimZone = r > .795; vec3 br; float rough;
   if (rimZone) { br = rad; rough = r > .915 || r < .84 ? .13 : .24; n = normalize(n + rad * fine * .035); }
   else if (side < 0.) { br = tan_; rough = .27; float ray = vn(vec2(th * 46., r * 2.)) - .5; n = normalize(n + tan_ * ray * .10 + vec3(nxy, 0.) * .0); }
@@ -204,7 +213,8 @@ vec3 faceShade(vec3 p, vec3 v){
   vec3 base = F0;
   if (locked > .5) { rough = .42 + spot * .16; n = normalize(n + vec3(grain, -grain, 0.) * .08); base *= .85 + spot * .5; }
   vec3 rl = reflect(-v, n);
-  vec3 cm = metalShade(p, n, v, br, rough, ao, open(p, rl, jit), base);
+  vec3 cm = vec3(0.);
+  if (metal > .25 || side < 0.) cm = metalShade(p, n, v, br, rough, ao, open(p, rl, jit), base);
   if (b.g > .01) cm *= mix(1., .34, b.g * smoothstep(.0, .5, 1. - (p.z / .026)) + b.g * .25);   // fundo escurecido da gravação
   if (metal > .995 || side < 0.) return cm;
   // esmalte: fundo guilhochado, camada de vidro colorido e brilho por cima
@@ -231,6 +241,7 @@ vec3 faceShade(vec3 p, vec3 v){
   return mix(ec, cm, smoothstep(.25, .85, metal));
 }
 vec3 edgeShade(vec3 p, vec3 v){
+  fineArea = 1.;
   float th = atan(p.y, p.x), z = p.z / T; vec3 rad = vec3(normalize(p.xy), 0.), tan_ = vec3(-rad.y, rad.x, 0.);
   float band = smoothstep(.98, .86, abs(z)), c = cos(th * 150.), s = sin(th * 150.);
   vec3 n = normalize(rad + tan_ * s * .75 * band + vec3(0, 0, sign(z)) * (1. - band) * .5);
@@ -249,22 +260,32 @@ vec4 trace(vec2 px){
   vec3 pc = ro + rd * tc;
   if (dot(p.xy, p.xy) > 1.) { if (tc > 1e8 || disc <= 0. || tc < t) return vec4(0.); if (abs(pc.z) <= T) { pc.z *= 1.; vec3 vv = v; return vec4(edgeSafe(pc, vv), 1.); } if (pc.z < -T) return vec4(0.); p = pc; }
   // relevo: desce o raio até tocar a superfície
-  float dz = -rd.z; vec3 st = rd * ((p.z - T) / dz) / 22.; vec3 prev = p;
-  for (int i = 0; i < 23; i++) { if (p.z - T <= ht(p.xy)) { hit = true; break; } prev = p; p += st; }
+  float dz = -rd.z; float len = (p.z - T) / dz, n = clamp(ceil(len * length(rd.xy) * 190.) + 2., 3., 22.); vec3 st = rd * len / n; vec3 prev = p;
+  for (int i = 0; i <= int(n); i++) { if (p.z - T <= ht(p.xy)) { hit = true; break; } prev = p; p += st; }
   if (!hit) { p -= st; if (dot(p.xy, p.xy) > .99) return vec4(0.); prev = p; }
   for (int i = 0; i < 6; i++) { vec3 m = (prev + p) * .5; if (m.z - T <= ht(m.xy)) p = m; else prev = m; }
   if (dot(p.xy, p.xy) > 1.0) return vec4(0.);
   return vec4(faceSafe(p, v), 1.);
 }
 vec3 tone(vec3 c){ c *= 1.12; c = (c * (2.51 * c + .03)) / (c * (2.43 * c + .59) + .14); return pow(clamp(c, 0., 1.), vec3(1. / 2.2)); }
+vec4 one(vec2 o){ vec4 c = trace(gl_FragCoord.xy + o); return vec4(tone(c.rgb) * c.a, c.a); }
+// Uma amostra no esmalte liso; quatro em metal, contornos e borda. É o mesmo cálculo parada ou girando.
 void main(){
-  vec4 s = vec4(0.);
-  for (int j = 0; j < AA; j++) for (int i = 0; i < AA; i++) { vec4 c = trace(gl_FragCoord.xy + (vec2(i, j) + .5) / float(AA) - .5); s += vec4(tone(c.rgb) * c.a, c.a); }
-  frag = s / float(AA * AA);
+  fineArea = 1.; vec4 s = one(vec2(-.25));
+  if (fineArea > .5 || s.a < .5) s = (s + one(vec2(.25, -.25)) + one(vec2(-.25, .25)) + one(vec2(.25))) * .25;
+  frag = s;
 }`;
   // No verso, o espaço local é espelhado em z para usar a mesma conta; a matriz acompanha.
-  const FSX = FS.replace(/M \* /g, 'Ms * ').replace('* M;            // luz', '* Ms;            // luz').replace('float side;', 'float side; mat3 Ms;')
+  const FSX = FS.replace(/M \* /g, 'Ms * ').replace('* M;            // luz', '* Ms;            // luz').replace('float side,', 'mat3 Ms; float side,')
     .replace("ro.z *= side; rd.z *= side;", "ro.z *= side; rd.z *= side; Ms = M; Ms[2] *= side;").replace('edgeSafe', 'edgeShade').replace('faceSafe', 'faceShade');
+
+  const cut = (a, b) => FS.slice(FS.indexOf(a) + a.length, FS.indexOf(b));
+  const SKY = `#version 300 es
+precision highp float; uniform float r; out vec4 frag;
+${cut('//SKY', '//ENDSKY')}
+void main(){ vec2 o = gl_FragCoord.xy / 128. - 1.; vec3 d = vec3(o, 1. - abs(o.x) - abs(o.y));
+  if (d.z < 0.) d.xy = (1. - abs(d.yx)) * vec2(d.x >= 0. ? 1. : -1., d.y >= 0. ? 1. : -1.);
+  frag = vec4(sqrt(clamp(studio(normalize(d), r) / 6., 0., 1.)), 1.); }`;
 
   // ---------- contexto único ----------
   let gl = null, prog, U, cv, dead = false; const maps = new Map();
@@ -275,18 +296,35 @@ void main(){
       gl = cv.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, powerPreference: 'default' });
       if (!gl) throw 0;
       const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
-      prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); const f = sh(gl.FRAGMENT_SHADER, FSX); gl.attachShader(prog, f);
-      gl.bindAttribLocation(prog, 0, 'a'); gl.linkProgram(prog);
-      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getShaderInfoLog(f) || gl.getProgramInfoLog(prog));
-      gl.useProgram(prog); U = n => gl.getUniformLocation(prog, n);
-      const u = {}; ['M', 'res', 'lod', 'locked', 'F0', 'EN', 'AA', 'light', 'f0', 'f1', 'b0', 'b1'].forEach(n => { u[n] = gl.getUniformLocation(prog, n); }); U = u;
+      const link = src => {
+        const q = gl.createProgram(), f = sh(gl.FRAGMENT_SHADER, src); gl.attachShader(q, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(q, f);
+        gl.bindAttribLocation(q, 0, 'a'); gl.linkProgram(q);
+        if (!gl.getProgramParameter(q, gl.LINK_STATUS)) throw new Error(gl.getShaderInfoLog(f) || gl.getProgramInfoLog(q));
+        return q;
+      };
+      prog = link(FSX);
+      const u = {}; ['M', 'res', 'lod', 'locked', 'F0', 'EN', 'sky', 'noise', 'f0', 'f1', 'b0', 'b1'].forEach(n => { u[n] = gl.getUniformLocation(prog, n); }); U = u;
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      bake(link(SKY)); gl.useProgram(prog); gl.uniform1i(U.sky, 4); gl.uniform1i(U.noise, 5);
       cv.addEventListener('webglcontextlost', e => { e.preventDefault(); gl = null; maps.clear(); });
       return true;
     } catch (err) { if (err && err.message && root.console) console.warn('medalha 3D indisponível:', err.message); gl = null; dead = true; return false; }
   }
+  // Estúdio de luz e grão, calculados uma vez por contexto.
+  function bake(q) {
+    const par = (t, w) => { [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(k => gl.texParameteri(t, k, gl.LINEAR)); [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(k => gl.texParameteri(t, k, w)); };
+    gl.activeTexture(gl.TEXTURE4); const sky = gl.createTexture(); gl.bindTexture(gl.TEXTURE_3D, sky);
+    gl.texStorage3D(gl.TEXTURE_3D, 1, gl.RGB10_A2, 256, 256, 12); par(gl.TEXTURE_3D, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+    const fb = gl.createFramebuffer(), r = gl.getUniformLocation(q, 'r'); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.useProgram(q); gl.viewport(0, 0, 256, 256);
+    for (let i = 0; i < 12; i++) { gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, sky, 0, i); gl.uniform1f(r, .45 * (i / 11) * (i / 11)); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fb); gl.deleteProgram(q);
+    const px = new Uint8Array(65536); let seed = 7; for (let i = 0; i < px.length; i++) { seed = seed * 16807 % 2147483647; px[i] = seed >> 8; }
+    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, 256, 0, gl.RED, gl.UNSIGNED_BYTE, px); par(gl.TEXTURE_2D, gl.REPEAT);
+    gl.activeTexture(gl.TEXTURE0);
+  }
   function texture(data) {
+    gl.activeTexture(gl.TEXTURE0);
     const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
@@ -301,16 +339,20 @@ void main(){
     return v;
   }
   /* desenha no canvas 2D `out`: m = matriz 3x3 por colunas (medalha -> mundo) */
-  function draw(out, { id, date = '', locked = false, full = true, m, aa = 1 }) {
+  function draw(out, { id, date = '', locked = false, full = true, m }) {
     if (!start()) return false;
     const def = root.Art.BY_ID[id], size = out.width;
     const f = getMaps(`f|${id}|${full}`, () => frontMaps(id, full)), b = getMaps(`b|${id}|${date}`, () => backMaps(id, date));
     if (cv.width !== size) cv.width = cv.height = size;
     gl.viewport(0, 0, size, size);
+    // calcula só o retângulo que a medalha ocupa nesta pose
+    const lean = Math.sqrt(Math.max(0, 1 - m[8] * m[8])), near = 5 / (5 - lean - .16);
+    const half = k => Math.min(size / 2, Math.ceil((Math.sqrt(Math.max(0, 1 - k * k)) + .15 * Math.abs(k)) * near / VIEW * size / 2) + 2), hx = half(m[6]), hy = half(m[7]), mid = size / 2;
+    gl.disable(gl.SCISSOR_TEST); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.SCISSOR_TEST); gl.scissor(Math.floor(mid - hx), Math.floor(mid - hy), Math.ceil(hx * 2), Math.ceil(hy * 2));
     [f[0], f[1], b[0], b[1]].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); });
     gl.uniform1i(U.f0, 0); gl.uniform1i(U.f1, 1); gl.uniform1i(U.b0, 2); gl.uniform1i(U.b1, 3);
-    gl.uniformMatrix3fv(U.M, false, m); gl.uniform1f(U.res, size); gl.uniform1i(U.AA, aa); gl.uniform1f(U.locked, locked ? 1 : 0); gl.uniform2f(U.light, 0, 0);
-    gl.uniform1f(U.lod, Math.max(0, Math.log2(N / SPAN / (size / VIEW) / aa)));
+    gl.uniformMatrix3fv(U.M, false, m); gl.uniform1f(U.res, size); gl.uniform1f(U.locked, locked ? 1 : 0);
+    gl.uniform1f(U.lod, Math.max(0, Math.log2(N / SPAN / (size / VIEW) / 2)));
     gl.uniform3fv(U.F0, METAL[locked ? 'iron' : def.metal]); gl.uniform3fv(U.EN, ENAMEL[def.enamel]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (!gl || gl.isContextLost()) return false;

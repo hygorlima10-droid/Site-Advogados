@@ -24,62 +24,74 @@
     return `<div class="bar-svg" data-n="${n}" role="img" aria-label="${label}"><img class="bar-still" src="${BAR}s${n}.webp" width="1200" height="498" alt="" decoding="async"></div>`;
   }
   const ready = src => { const i = new Image(); i.src = src; return i.decode ? i.decode().then(() => i) : new Promise((ok, no) => { i.onload = () => ok(i); i.onerror = no; }); };
-  /* Anilhas entram pela ponta da manga, deslizam e param contra a anterior; a barra acusa o golpe.
-     Quando tudo assenta, a foto final (com as sombras entre as peças) entra por cima. */
+  // Recortes da animação: [x, y, l, a no atlas, x, y, l, a na foto de 1200 x 498]. Gerado por src/empacotar_barra.py.
+  const CUTS = {kb:{bar:[0,0,920,135,0,157,920,135],floor:[0,137,400,166,0,0,1200,498]},k0:{p:[0,0,276,422,489,28,276,422],v:[278,0,294,76,626,216,294,76],c:[0,424,886,118,5,172,886,118],g:[0,544,400,166,0,0,1200,498],d:[402,544,400,166,0,0,1200,498]},k1:{p:[0,0,250,382,548,53,250,382],v:[252,0,249,72,671,220,249,72],c:[0,384,839,411,5,38,839,411],g:[0,797,400,164,0,5,1200,493],d:[402,797,280,119,361,142,839,356]},k2:{p:[0,0,220,337,605,80,220,337],v:[222,0,208,67,712,225,208,67],c:[0,339,563,403,283,40,563,403],g:[0,744,400,164,0,5,1200,493],d:[0,910,255,151,435,44,765,454]},k3:{p:[0,0,191,292,657,106,191,292],v:[193,0,171,63,749,229,171,63],c:[0,294,882,404,8,40,882,404],g:[0,700,388,136,37,90,1163,408],d:[390,700,249,94,452,217,748,281]},k4:{p:[0,0,157,240,707,136,157,240],v:[159,0,139,60,781,232,139,60],c:[0,242,605,404,282,40,605,404],g:[0,648,400,164,0,5,1200,493],d:[0,814,217,79,548,262,652,236]},k5:{p:[0,0,126,190,752,164,126,190],v:[128,0,111,57,809,235,111,57],c:[0,192,565,404,284,40,565,404],g:[0,598,268,161,397,15,803,483],d:[270,598,188,35,558,392,565,106]},c1:{p:[0,0,78,112,629,178,78,112],v:[80,0,252,72,668,220,252,72],c:[0,114,765,412,0,35,765,412],d:[0,528,172,28,361,415,516,83]},c2:{p:[0,0,78,112,673,183,78,112],v:[80,0,207,67,713,225,207,67],c:[0,114,797,402,0,35,797,402],d:[0,518,146,21,524,435,439,63]},c3:{p:[0,0,79,112,712,187,79,112],v:[81,0,168,63,752,229,168,63],c:[0,114,825,410,0,34,825,410],d:[0,526,118,15,558,436,353,45]},c4:{p:[0,0,78,112,748,191,78,112],v:[80,0,132,59,788,233,132,59],c:[0,114,848,410,0,34,848,410],d:[0,526,183,27,366,418,550,80]},c5:{p:[0,0,79,112,779,194,79,112],v:[81,0,101,56,819,236,101,56],c:[0,114,862,411,0,34,862,411],d:[0,527,135,26,558,421,404,77]},c6:{p:[0,0,79,112,806,197,79,112],v:[81,0,74,53,846,239,74,53],c:[0,114,874,411,0,34,874,411],d:[0,527,226,29,376,411,677,87]}};
+  const clamp = t => Math.max(0, Math.min(1, t)), soft = t => { t = clamp(t); return t * t * (3 - 2 * t); };
+  // Deslize: solta na ponta, ganha velocidade, bate na peça anterior e recua um nada. Devolve a distância que falta (1 a 0).
+  const travel = u => u < .2 ? 1 - .14 * (1 - (1 - u / .2) ** 2) : u < .84 ? .86 * (1 - ((u - .2) / .64) ** 1.8) : u < 1 ? .012 * Math.sin((u - .84) / .16 * Math.PI) : 0;
+  /* As peças entram pela ponta da manga levando a própria sombra. Cada uma tem: a foto da peça, a sombra dela sozinha no chão (g),
+     a sombra que ela acrescenta quando encostada (d), a vizinha já com a sombra e o reflexo do contato (c) e a ponta da manga que passa à frente (v).
+     Conforme a distância diminui, g dá lugar a d e c aparece: encostada, a soma é igual à foto final. */
   function loadBar(el, onlyLast) {
     const n = el ? +el.dataset.n : 0;
     if (!n || !el.animate || reduced() || el.querySelector('.bar-rig')) return;
-    const still = el.querySelector('.bar-still'), names = ['s0', 'b0', 'c0', ...PLATES.slice(0, n).map((_, i) => 'p' + i)];
-    still.style.opacity = 0;
+    const still = el.querySelector('.bar-still'); still.style.opacity = 0;
     let done = false;
-    const finish = () => { if (done) return; done = true; still.style.opacity = ''; const rig = el.querySelector('.bar-rig'); if (rig) rig.remove(); };
-    const late = setTimeout(finish, 1500);                    // rede lenta: mostra a foto pronta, sem animar
-    Promise.all(names.map(k => ready(BAR + k + '.webp'))).then(imgs => {
-      if (done || !el.isConnected) return finish();
+    const finish = () => { done = true; still.style.opacity = ''; const r = el.querySelector('.bar-rig'); if (r) r.remove(); };
+    const late = setTimeout(finish, 2000);                    // rede lenta: mostra a foto pronta, sem animar
+    const names = ['kb', ...PLATES.slice(0, n).map((_, i) => 'k' + i), 'c' + n];
+    Promise.all([ready(still.src), ...names.map(k => ready(BAR + k + '.webp'))]).then(([, ...imgs]) => {
       clearTimeout(late);
-      const W = el.clientWidth, H = W * .415, ux = AXIS[0] * W, uy = AXIS[1] * W;
-      const at = (img, cls) => { img.className = cls || ''; img.alt = ''; return img; };
-      const rig = document.createElement('div'), body = document.createElement('div'); rig.className = 'bar-rig'; body.className = 'bar-body'; rig.append(body);
-      const [base, sleeve, collar, ...plates] = imgs; body.append(at(base));
-      const opts = (delay, duration, easing) => ({ duration, delay, easing, fill: 'both' });
-      // ponta da manga redesenhada por cima, só da face da peça para fora
-      const cover = x => { const c = sleeve.cloneNode(); const px = ORIGIN[0] * W + ux * x; at(c).style.clipPath = clip(px); return c; };
-      const clip = px => `inset(0 0 0 ${Math.max(0, px).toFixed(1)}px)`;
-      const slide = (img, x, face, delay, i) => {
-        const run = SLEEVE - x + .5, far = [run * ux, run * uy], ms = 430 + i * 14, front = cover(x + face);
-        body.append(at(img), front);
-        const tip = 1.2;                                      // balanço de quem desliza com folga
-        img.animate([
-          { transform: `translate(${far[0]}px,${far[1] - 5}px) rotate(${tip}deg)`, opacity: 0, offset: 0, easing: 'cubic-bezier(0,.8,.3,1)' },
-          { transform: `translate(${far[0] * .80}px,${far[1] * .80}px) rotate(${-tip * .5}deg)`, opacity: 1, offset: .26, easing: 'cubic-bezier(.45,.05,.9,.7)' },
-          { transform: 'translate(0,0) rotate(0deg)', opacity: 1, offset: .86, easing: 'ease-out' },
-          { transform: `translate(${ux * .035}px,${uy * .035}px)`, offset: .92, easing: 'ease-in' },
-          { transform: 'translate(0,0)', opacity: 1, offset: 1 }
-        ], opts(delay, ms));
-        const p0 = ORIGIN[0] * W + ux * (x + face);
-        front.animate([
-          { clipPath: clip(p0 + far[0]), offset: 0, easing: 'cubic-bezier(0,.8,.3,1)' },
-          { clipPath: clip(p0 + far[0] * .80), offset: .26, easing: 'cubic-bezier(.45,.05,.9,.7)' },
-          { clipPath: clip(p0), offset: .86 }, { clipPath: clip(p0), offset: 1 }], opts(delay, ms));
-        return delay + ms * .86;
-      };
-      let end = 0;
-      plates.forEach((img, i) => {
-        const x = XS[i], face = PLATES[i][2] * .74;
-        if (onlyLast && i < n - 1) { body.append(at(img), cover(x + face)); return; }
-        const hit = slide(img, x, face, onlyLast ? 220 : 80 + i * 175, i); end = hit;
-        const w = PLATES[i][1] / 2.25;                          // anilha maior, golpe maior
-        body.animate([{ transform: 'none' }, { transform: `translate(${-ux * .05 * w}px,${2.4 * w}px) rotate(${.22 * w}deg)`, offset: .3 }, { transform: `translate(0,${-.8 * w}px)`, offset: .65 }, { transform: 'none' }], { duration: 230, delay: hit, easing: 'ease-out', composite: 'add' });
+      if (done || !el.isConnected) return finish();
+      const cv = document.createElement('canvas'), W = Math.round(el.clientWidth * Math.min(3, devicePixelRatio || 1)), z = W / 1200;
+      cv.className = 'bar-rig'; cv.width = W; cv.height = Math.round(498 * z);
+      const g = cv.getContext('2d'), low = document.createElement('canvas'); low.width = 400; low.height = 166; const f = low.getContext('2d');
+      const img = Object.fromEntries(names.map((k, i) => [k, imgs[i]])), ax = AXIS[0] * 1200, ay = AXIS[1] * 1200;
+      const put = (c, name, key, a, dx = 0, dy = 0) => { const q = CUTS[name][key]; if (a > .003) { c.globalAlpha = a; c.drawImage(img[name], q[0], q[1], q[2], q[3], q[4] + dx, q[5] + dy, q[6], q[7]); } };
+      // peças em ordem de entrada: face = onde a manga reaparece à frente da peça
+      let at = onlyLast ? 200 : 60;
+      const parts = PLATES.slice(0, n).map(([, r, t], i) => {
+        const rest = onlyLast && i < n - 1, p = { name: 'k' + i, x: XS[i], face: XS[i] + t * .7 + .04, w: r / 2.25, t0: rest ? -1e4 : at, ms: 520 + i * 12 };
+        if (!rest) at += 200; return p;
       });
-      const click = slide(collar, TIPS[n], .40, end + 90, 0);
-      // a peça de fixação foi fotografada na sexta posição: desloca até a atual
-      const dx = (TIPS[n] - TIPS[6]) * ux, dy = (TIPS[n] - TIPS[6]) * uy; collar.style.translate = `${dx}px ${dy}px`;
-      el.append(rig);
-      setTimeout(() => {
+      const prev = parts[n - 1]; parts.push({ name: 'c' + n, x: TIPS[n], face: TIPS[n] + .39, w: .25, t0: prev.t0 + prev.ms * .84 + 40, ms: 460 });
+      const end = parts[n].t0 + parts[n].ms + 40, fade = [f.createLinearGradient(0, 166, 0, 149.4), f.createLinearGradient(400, 0, 360, 0)];
+      fade.forEach(k => { k.addColorStop(0, 'rgba(0,0,0,0)'); k.addColorStop(1, '#000'); });
+      const frame = t => {
+        let jx = 0, jy = 0, rot = 0;
+        parts.forEach(p => {
+          const u = clamp((t - p.t0) / p.ms), run = SLEEVE - p.x + .5, away = travel(u) * run;
+          p.dx = away * ax; p.dy = away * ay; p.a = soft(u / .12); p.near = soft(1 - away / 1.1); p.touch = soft(1 - away / .55); p.tilt = Math.sin(u * 9) * .012 * clamp(away);
+          const h = (t - p.t0 - p.ms * .84) / 240;              // a barra acusa o golpe
+          if (h > 0 && h < 1) { const k = Math.sin(h * Math.PI * 2) * (1 - h) * p.w; jx -= k * 3; jy += k * 5; rot += k * .0032; }
+        });
+        // chão
+        f.setTransform(1, 0, 0, 1, 0, 0); f.globalCompositeOperation = 'source-over'; f.clearRect(0, 0, 400, 166); f.setTransform(1 / 3, 0, 0, 1 / 3, 0, 0);
+        put(f, 'kb', 'floor', 1);
+        parts.forEach(p => { if (CUTS[p.name].g) put(f, p.name, 'g', p.a * (1 - p.near), p.dx, p.dy); put(f, p.name, 'd', p.a * p.near, p.dx, p.dy); });
+        f.setTransform(1, 0, 0, 1, 0, 0); f.globalAlpha = 1; f.globalCompositeOperation = 'destination-in'; fade.forEach(k => { f.fillStyle = k; f.fillRect(0, 0, 400, 166); });
+        g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, cv.height); g.globalAlpha = 1; g.drawImage(low, 0, 0, W, cv.height);
+        // barra e peças
+        const px = 420, py = 200, c = Math.cos(rot), s = Math.sin(rot);
+        g.setTransform(z * c, z * s, -z * s, z * c, z * (px - c * px + s * py + jx), z * (py - s * px - c * py + jy));
+        put(g, 'kb', 'bar', 1);
+        parts.forEach(p => {
+          if (!p.a) return;
+          put(g, p.name, 'c', p.a * p.touch);
+          const cx = ORIGIN[0] * 1200 + ax * p.x + p.dx, cy = 200 + p.dy; g.save(); g.translate(cx, cy); g.rotate(p.tilt); g.translate(-cx, -cy); put(g, p.name, 'p', p.a, p.dx, p.dy); g.restore();
+          // manga à frente da peça
+          const x = ORIGIN[0] * 1200 + ax * p.face + p.dx, y = ORIGIN[1] * 498 + ay * p.face + p.dy;
+          if (x < 1200) { g.save(); g.beginPath(); g.rect(x, 0, 1200, 498); g.ellipse(x, y, 13, 23.5, 0, 0, 7); g.clip(); put(g, 'kb', 'bar', 1); put(g, p.name, 'v', p.touch); g.restore(); }
+        });
+      };
+      const t0 = performance.now(); frame(0); el.append(cv);
+      const step = now => {
         if (done || !el.isConnected) return finish();
-        still.style.opacity = ''; el.append(still);
-        still.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: 'ease-in-out' }).onfinish = () => { rig.remove(); done = true; };
-      }, click + 60);
+        const t = now - t0; frame(Math.min(t, end));
+        if (t < end) return requestAnimationFrame(step);
+        still.style.opacity = ''; done = true; cv.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: 'forwards' }).onfinish = () => cv.remove();
+      };
+      requestAnimationFrame(step);
     }).catch(() => { clearTimeout(late); finish(); });
   }
 
@@ -137,7 +149,7 @@
     let fresh = false;
     document.querySelectorAll('.c3d:not([data-on])').forEach(el => {
       el.dataset.on = '1'; fresh = true;
-      const c = { el, id: el.dataset.id, date: el.dataset.date, locked: !!el.dataset.locked, spin: el.querySelector('.c-spin'), canvas: el.querySelector('.c-gl'), floor: el.querySelector('.c-floor'), key: '', still: 0, sharp: false, q: 2 };
+      const c = { el, id: el.dataset.id, date: el.dataset.date, locked: !!el.dataset.locked, spin: el.querySelector('.c-spin'), canvas: el.querySelector('.c-gl'), floor: el.querySelector('.c-floor'), key: '', still: 0, last: 0, slow: 16, sharp: false, q: 3 };
       live.add(c); render(c, performance.now());
     });
     if (fresh) wake();
@@ -148,18 +160,19 @@
     live.forEach(c => { if (!c.el.isConnected) live.delete(c); else if (render(c, now)) busy = true; });
     if (live.size && (busy || now < awake)) raf = requestAnimationFrame(tick);
   }
-  /* Em movimento, resolução contida e adaptada ao aparelho; parada, um quadro final em resolução cheia. */
+  /* Girando ou parada, o mesmo desenho e a mesma resolução. Só se o aparelho não sustentar (média acima de 42 ms por quadro,
+     fora do modo de pouca energia, que trava em 33) a resolução do giro cede um pouco, nunca abaixo de 2x. */
   function render(c, now) {
     if (!c.canvas || !c.el.clientWidth) return false;
     const t = getComputedStyle(c.spin).transform, size = c.el.clientWidth, key = t + size, moving = key !== c.key;
     if (!moving && (c.sharp || now - c.still < 90)) return !c.sharp;
-    const dpr = Math.min(3, devicePixelRatio || 1), px = Math.round(size * root.Medal3D.VIEW * (moving ? Math.min(dpr, c.q) : dpr));
+    const dpr = Math.min(3, devicePixelRatio || 1), k = moving ? Math.min(dpr, c.q) : dpr, px = Math.round(size * root.Medal3D.VIEW * k);
     if (c.canvas.width !== px) c.canvas.width = c.canvas.height = px;
-    if (moving && c.last && c.moved) { const dt = now - c.last; c.slow = (c.slow || 16) * .8 + Math.min(80, dt) * .2; if (c.slow > 24 && c.q > 1.1) { c.q -= .3; c.slow = 16; } }
+    if (moving && c.moved) { const dt = now - c.last; if (dt < 200) c.slow = c.slow * .9 + dt * .1; if (c.slow > 42 && c.q > 2) { c.q = Math.max(2, Math.min(dpr, c.q) - .35); c.slow = 16; } }
     const m = t === 'none' ? root.Medal3D.pose(0, 0) : root.Medal3D.fromCss(t);
-    if (!root.Medal3D.draw(c.canvas, { id: c.id, date: c.date, locked: c.locked, full: true, m, aa: moving ? 1 : 2 })) { if (!root.Medal3D.ok) flat(c); return !!c.canvas && moving; }
+    if (!root.Medal3D.draw(c.canvas, { id: c.id, date: c.date, locked: c.locked, full: true, m })) { if (!root.Medal3D.ok) flat(c); return !!c.canvas && moving; }
     c.floor.style.scale = (.25 + .75 * Math.hypot(m[0], m[2] * .2)).toFixed(3) + ' 1';
-    c.last = now; c.moved = moving; c.sharp = !moving; if (moving) { c.key = key; c.still = now; }
+    c.last = now; c.moved = moving; c.sharp = k === dpr; c.key = key; if (moving) c.still = now;
     return true;
   }
 

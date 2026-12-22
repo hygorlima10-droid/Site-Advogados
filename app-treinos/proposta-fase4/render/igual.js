@@ -1,0 +1,7 @@
+// no app, a dpr 3: quadro do giro e quadro parado no mesmo ângulo
+const { chromium } = require('playwright'), fs = require('fs'), path = require('path'), R = __dirname + '/../app';
+(async () => { const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }), p = await b.newPage({ viewport: { width: 393, height: 500 }, deviceScaleFactor: 3 });
+  p.on('pageerror', e => console.log('ERRO', e.message));
+  await p.setContent('<style>' + fs.readFileSync(R + '/app.css') + '</style><div id=x style="--size:260px;padding:40px"></div>'); for (const f of ['motion', 'art', 'medal3d']) await p.addScriptTag({ path: `${R}/${f}.js` });
+  console.log(await p.evaluate(async () => { Art.defs(); x.innerHTML = Art.coin3d('cycle', '21 de dezembro'); await new Promise(r => setTimeout(r, 1500)); const s = x.querySelector('.c-spin'), c = x.querySelector('canvas'), G = () => c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    s.style.transform = 'rotateX(0deg) rotateY(34deg)'; Art.wake(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); s.style.transform = 'rotateX(0deg) rotateY(35deg)'; const w0 = c.width; let g = null; await new Promise(r => { const f = () => { r(); }; setTimeout(f, 700); }); g = G(); const w1 = c.width; await new Promise(r => setTimeout(r, 2500)); const q = G(); let d = 0; for (let i = 0; i < q.length; i++) d += Math.abs(q[i] - g[i]); return { larguraGirando: w0, larguraParada: w1, diferenca: d / q.length }; })); await b.close(); })();

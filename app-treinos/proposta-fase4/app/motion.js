@@ -19,23 +19,26 @@
     const apply = () => {
       spin.style.transform = `rotateX(${x}deg) rotateY(${y}deg)`;
     };
+    // Passos de 1/60 s conforme o tempo real: o giro dura o mesmo em qualquer taxa de quadros.
+    let clock = 0;
+    const beats = now => { const n = clock ? Math.max(1, Math.min(30, Math.round((now - clock) / 16.7))) : 1; clock = now; return n; };
     // Sempre para com uma das faces de frente.
     const rest = () => {
       const target = Math.round(y / 180) * 180;
-      const step = () => {
-        vy = (vy + (target - y) * .06) * .82; y += vy; x *= .85;
+      const step = now => {
+        for (let i = beats(now); i > 0; i--) { vy = (vy + (target - y) * .06) * .82; y += vy; x *= .85; }
         apply();
         if (Math.abs(target - y) > .3 || Math.abs(vy) > .3) raf = requestAnimationFrame(step); else { y = target; x = 0; apply(); }
       };
       raf = requestAnimationFrame(step);
     };
-    const glide = () => { vy *= .955; y += vy; apply(); if (Math.abs(vy) > 3) raf = requestAnimationFrame(glide); else rest(); };
+    const glide = now => { for (let i = beats(now); i > 0 && Math.abs(vy) > 3; i--) { vy *= .955; y += vy; } apply(); if (Math.abs(vy) > 3) raf = requestAnimationFrame(glide); else rest(); };
     coin.addEventListener('pointerdown', e => { if (last) return; cancelAnimationFrame(raf); spin.getAnimations().forEach(a => a.cancel()); last = e; vy = 0; movedAt = 0; coin.setPointerCapture(e.pointerId); });
     coin.addEventListener('pointermove', e => {
       if (!last || e.pointerId !== last.pointerId) return;
       vy = (e.clientX - last.clientX) * .8; y += vy; movedAt = e.timeStamp; x = Math.max(-28, Math.min(28, x - (e.clientY - last.clientY) * .3)); last = e; apply();
     });
-    const up = e => { if (!last || e.pointerId !== last.pointerId) return; last = null; if (e.timeStamp - movedAt > 80) vy = 0; glide(); };
+    const up = e => { if (!last || e.pointerId !== last.pointerId) return; last = null; if (e.timeStamp - movedAt > 80) vy = 0; clock = 0; glide(performance.now()); };
     coin.addEventListener('pointerup', up); coin.addEventListener('pointercancel', up);
     return { stop: () => cancelAnimationFrame(raf) };
   }
