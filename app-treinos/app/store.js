@@ -18,10 +18,25 @@
   const queues = {};   // uma escrita por documento por vez; só o valor mais novo é enviado
   const failed = new Map();
 
-  function mode() { return db ? 'cloud' : 'local'; }
+  let offline = false;
+  const LAST = 'anilha.v1.lastUid';
+  function mode() { return offline ? 'offline' : db ? 'cloud' : 'local'; }
+
+  // Sem conexão: segue com o que este aparelho guardou da última vez. null = não há o que continuar.
+  function initOffline() {
+    let uid = null;
+    try { uid = localStorage.getItem(LAST); } catch (e) { return null; }
+    if (!uid) return null;
+    LS = 'anilha.v1.u.' + uid + '.'; db = null; offline = true;
+    const cache = local.get('cache'), active = local.get('active');
+    if (!cache || !cache.profile || !cache.plan || !active) { offline = false; return null; }
+    const sessions = (cache.sessions || []).concat((local.get('pending') || []).filter(p => !(cache.sessions || []).some(s => s.id === p.id)));
+    return { profile: cache.profile, plan: cache.plan, active, sessions };
+  }
 
   async function init(errorHandler, localOnly) {
     onError = errorHandler || onError;
+    offline = false; db = null; LS = 'anilha.v1.';
     const claude = root.claude;
     if (!localOnly && claude && claude.use) {
       const [d, user, dl] = await timeout(Promise.all([claude.use('db'), claude.use('user'), claude.use('downloads')]), 20000);
@@ -30,6 +45,7 @@
       // Banco indisponível não é conta nova: quem decide seguir só no navegador é a pessoa.
       if (!d || !uid) throw new Error('nodb');
       db = d; base = 'data/users/' + uid; LS = 'anilha.v1.u.' + uid + '.';
+      try { localStorage.setItem(LAST, uid); } catch (e) { /* sem armazenamento local */ }
     }
     return load();
   }
@@ -58,7 +74,9 @@
     const mine = local.get('active');
     let draft = active && active.draft ? active.draft : null;
     if (mine && (!active || (mine.updatedAt || 0) > (active.updatedAt || 0))) draft = mine;
-    if (draft && sessions.some(s => s.id === draft.id)) draft = null;
+    const cleared = local.get('cleared') || 0;
+    if (draft && (sessions.some(s => s.id === draft.id) || (draft.updatedAt || 0) <= cleared)) draft = null;
+    local.set('cache', { profile, plan, sessions: sessions.slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 60) });
     return { profile, plan, active: draft, sessions };
   }
 
@@ -89,8 +107,18 @@
     return Promise.all(jobs.map(([p, j]) => queues[p] && queues[p].busy ? queues[p].busy : write(p, j)));
   }
 
+  // Cópia do que está na conta, para continuar um treino sem conexão. Atualizada antes de cada envio.
+  function keep(change) {
+    const c = local.get('cache') || { profile: null, plan: null, sessions: [] };
+    change(c);
+    c.sessions = (c.sessions || []).sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 60);
+    local.set('cache', c);
+  }
+
   function saveDoc(name, value) {
     const data = clone(value);
+    if (offline) return Promise.resolve(false); // sem conexão, ficha e perfil não mudam
+    if (db) keep(c => { c[name] = data; });
     if (!db) { local.set(name, data); return Promise.resolve(true); }
     return write(name, () => db.doc(base + '/' + name).set(data));
   }
@@ -100,17 +128,20 @@
     const stamp = Date.now();
     if (draft) draft.updatedAt = stamp;
     local.set('active', clone(draft));
+    if (!draft) local.set('cleared', stamp); // para um descarte sem conexão não "ressuscitar" o rascunho do banco
     if (!db) return Promise.resolve(true);
     const body = { updatedAt: stamp, draft: clone(draft) };
     return write('active', () => db.doc(base + '/active').set(body));
   }
   async function saveSession(session) {
     const data = clone(session);
+    if (offline) return local.set('pending', (local.get('pending') || []).filter(s => s.id !== data.id).concat(data));
     if (!db) {
       const all = (local.get('sessions') || []).filter(s => s.id !== data.id);
       all.push(data);
       return local.set('sessions', all);
     }
+    keep(c => { c.sessions = (c.sessions || []).filter(s => s.id !== data.id).concat(data); });
     const pending = (local.get('pending') || []).filter(s => s.id !== data.id);
     pending.push(data); local.set('pending', pending);
     const done = await write('s/' + data.id, () => sessionsRef().doc(data.id).set(data));
@@ -119,11 +150,13 @@
   }
   async function deleteSession(id) {
     local.set('pending', (local.get('pending') || []).filter(s => s.id !== id));
+    if (offline) return false;
     if (!db) return local.set('sessions', (local.get('sessions') || []).filter(s => s.id !== id));
+    keep(c => { c.sessions = (c.sessions || []).filter(s => s.id !== id); });
     return write('s/' + id, () => sessionsRef().doc(id).delete());
   }
   async function deleteAll(sessions) {
-    ['profile', 'plan', 'active', 'sessions', 'pending'].forEach(k => local.set(k, null));
+    ['profile', 'plan', 'active', 'sessions', 'pending', 'cache', 'cleared'].forEach(k => local.set(k, null));
     if (!db) return true;
     let ok = true;
     const snap = await timeout(sessionsRef().limit(1000).get(), 15000);
@@ -133,5 +166,5 @@
     return ok;
   }
 
-  root.Store = { init, retry, mode, saveProfile, savePlan, saveActive, saveSession, deleteSession, deleteAll, downloads: () => downloads };
+  root.Store = { init, initOffline, retry, mode, saveProfile, savePlan, saveActive, saveSession, deleteSession, deleteAll, downloads: () => downloads };
 })(window);

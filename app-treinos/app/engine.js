@@ -407,6 +407,65 @@
   const half = v => Math.round(v * 2) / 2;
   const round2 = v => Math.round(v * 100) / 100;
 
+  // Carga de referência de uma sessão: a usada em mais séries; no empate, a mais recente.
+  function workingWeight(sets) {
+    const seen = new Map();
+    sets.forEach((s, i) => { const w = s.w || 0, c = seen.get(w) || { n: 0, last: 0 }; c.n++; c.last = i; seen.set(w, c); });
+    let best = 0, top = null;
+    seen.forEach((c, w) => { if (!top || c.n > top.n || (c.n === top.n && c.last > top.last)) { best = w; top = c; } });
+    return best;
+  }
+
+  // Se o app sugeriu subir no meio do treino e a série correu bem, é dessa carga que se parte.
+  function referenceWeight(sets, repMin) {
+    const top = topW(sets), atTop = sets.filter(s => (s.w || 0) === top), last = atTop[atTop.length - 1];
+    if (last && atTop.some(s => s.auto === 1) && last.r >= repMin && last.rir >= 1) return top;
+    return workingWeight(sets);
+  }
+
+  // Ajuste para a próxima série a partir do esforço da que acabou.
+  function nextSet({ item, setIndex, set, step, calibrating, noRaise, raised }) {
+    const ex = X.BY_ID[item.ex];
+    if (ex.timed || !(set.w > 0) || !(step > 0) || set.rir === null || set.rir === undefined) return null;
+    const at = list => list[Math.min(setIndex, list.length - 1)];
+    const floor = at(floors(item)), ceil = at(ceilings(item)), kg = w => String(w).replace('.', ',') + ' kg';
+    if (set.rir === 0) {
+      if (set.r >= floor) return { w: set.w, dir: 0, note: 'Chegou ao limite dentro da faixa. Mantenha a carga e descanse 30 a 60 s a mais.' };
+      const steps = floor - set.r >= 3 ? Math.max(1, Math.round(set.w * 0.1 / step)) : 1;
+      const w = round2(set.w - steps * step);
+      return w > 0 ? { w, dir: -1, note: 'Faltaram repetições. Baixe para ' + kg(w) + ' na próxima série.' } : null;
+    }
+    const easy = set.rir >= item.rir + 2 || (set.rir === 4 && item.rir >= 3);
+    if (noRaise || !easy) return null;
+    const w = round2(set.w + step);
+    if (calibrating) return set.r >= floor ? { w, dir: 1, note: 'Ficou fácil. Suba para ' + kg(w) + ' até achar a sua carga.' } : null;
+    if (!raised && set.r >= ceil && step / set.w <= 0.1 + 1e-9) return { w, dir: 1, note: 'Sobrou bastante no topo da faixa. Suba para ' + kg(w) + '.' };
+    return null;
+  }
+
+  // ---------- tempo de treino ----------
+  const HOUR = 3600000;
+  const lastSetAt = a => Math.max(0, ...a.items.flatMap(i => i.sets.map(s => s.at || 0)));
+  const isStale = (a, now = Date.now()) => now - (a.lastAt || a.updatedAt || a.startedAt || 0) > 3 * HOUR;
+  // Tempo decorrido sem as pausas em que o treino ficou abandonado.
+  function elapsedMs(a, end = Date.now()) {
+    const paused = (a.pauses || []).reduce((t, p) => t + Math.max(0, Math.min(p.to, end) - Math.max(p.from, a.startedAt)), 0);
+    return Math.max(0, end - a.startedAt - paused);
+  }
+  // Duração a gravar, em minutos. Parado há mais de 15 min, vale a última série. 0 = desconhecida.
+  function durationMin(a, now = Date.now()) {
+    const last = lastSetAt(a);
+    if (!last && isStale(a, now)) return 0;
+    const end = last && now - last > HOUR / 4 ? last : now;
+    return Math.min(600, Math.round(elapsedMs(a, end) / 60000));
+  }
+  function progressOf(a) {
+    // Mesma conta de counts(): todas as séries feitas contra o planejado, sem repetir o exercício trocado.
+    const planned = a.items.filter(i => !i.replaced).reduce((t, i) => t + i.planned, 0);
+    const done = Math.min(planned, a.items.reduce((t, i) => t + i.sets.length, 0));
+    return { planned, done, pct: planned ? Math.floor(done * 100 / planned) : 0 };
+  }
+
   function suggest(item, history, ctx) {
     const ex = X.BY_ID[item.ex], ceil = ceilings(item), floor = floors(item);
     const step = ctx.step === undefined ? STEPS[ex.eq] : ctx.step;
@@ -417,15 +476,19 @@
       note: ex.timed ? 'Primeira vez: segure com boa postura e anote o tempo.' : 'Primeira vez: comece leve e ajuste até sobrar cerca de ' + item.rir + ' repetições. Essa carga vira o seu ponto de partida.'
     };
     const last = usable[usable.length - 1];
-    const prevW = i => last.sets[Math.min(i, last.sets.length - 1)].w || 0;
+    // Se a carga mudou no meio do exercício, parte-se da carga usada em mais séries.
+    const mixed = !item.pyramid && last.sets.some(s => (s.w || 0) !== (last.sets[0].w || 0));
+    const base = mixed ? referenceWeight(last.sets, item.repMin) : 0;
+    const same = mixed ? last.sets.filter(s => (s.w || 0) === base) : last.sets;
+    const prevW = i => mixed ? base : last.sets[Math.min(i, last.sets.length - 1)].w || 0;
     const weights = Array.from({ length: item.sets }, (_, i) => prevW(i));
-    const prevR = Array.from({ length: item.sets }, (_, i) => i < last.sets.length ? last.sets[i].r : floor[i]);
+    const prevR = Array.from({ length: item.sets }, (_, i) => i < same.length ? same[i].r : floor[i]);
     const res = (kind, w, reps, note) => ({ kind, weights: w, reps, note });
     if (ctx.deload) return res('deload', weights, floor.slice(), 'Semana leve: mesma carga, menos séries e mais repetições de sobra.');
     if (last.repMin !== item.repMin || last.repMax !== item.repMax) return res('faixa', weights, floor.slice(), 'A faixa de ' + unit + ' mudou. Ajuste a carga para caber nela.');
     const latest = history[history.length - 1];
     if (latest.pain) return res('dor', weights, floor.slice(), 'Houve dor da última vez: não aumente a carga. Se incomodar de novo, troque o exercício.');
-    const top = topW(last.sets);
+    const top = mixed ? base : topW(last.sets);
     const gap = diffDays(ctx.today || today(), last.date);
     // Cerca de 10% a menos, em degraus inteiros a partir da carga usada, para o peso existir no equipamento.
     const lighter = w => { const v = step > 0 ? w - Math.max(1, Math.round(w * 0.1 / step)) * step : w * 0.9; return v > 0 ? round2(v) : w; };
@@ -444,6 +507,8 @@
       if (all) return res('dificultar', weights, prevR.slice(), 'Você chegou ao topo da faixa. Troque por uma variação mais difícil.');
       return res('reps', weights, bumpTwo(ceil), 'Busque uma a mais que da última vez.');
     }
+
+    if (mixed) return res('ajustar', weights, bumpTwo(ceil), 'A carga mudou no meio do treino. Comece já com ' + String(base).replace('.', ',') + ' kg em todas as séries.');
 
     // Degrau grande demais para a carga atual: amplia a faixa antes de subir.
     const pct = step / top;
@@ -478,13 +543,15 @@
     for (let i = usable.length - 1; i >= 0; i--) {
       const h = usable[i], next = run[0];
       if (h.repMin !== item.repMin || h.repMax !== item.repMax || h.planned !== item.sets) break;
-      if (next && (topW(h.sets) !== topW(next.sets) || diffDays(next.date, h.date) >= 14)) break;
+      if (next && (referenceWeight(h.sets, h.repMin) !== referenceWeight(next.sets, next.repMin) || diffDays(next.date, h.date) >= 14)) break;
       if (ackDate && h.date <= ackDate) break;
       run.unshift(h);
     }
     if (run.length < 4) return false;
-    const k = Math.min(...run.map(h => h.sets.length));
-    const metric = h => h.sets.slice(0, k).reduce((a, s) => a + s.r, 0);
+    // Só se comparam séries feitas na mesma carga, e em mesmo número.
+    const same = h => { const w = referenceWeight(h.sets, h.repMin); return item.pyramid ? h.sets : h.sets.filter(s => (s.w || 0) === w); };
+    const k = Math.min(...run.map(h => same(h).length));
+    const metric = h => same(h).slice(0, k).reduce((a, s) => a + s.r, 0);
     const cut = run.length - 3;
     return Math.max(...run.slice(cut).map(metric)) <= Math.max(...run.slice(0, cut).map(metric));
   }
@@ -503,7 +570,7 @@
     const sum = h => h.sets.reduce((a, s) => a + s.r, 0) / h.sets.length;
     const falling = recent.length === 3 && sum(recent[1]) <= sum(recent[0]) * 0.9 && sum(recent[2]) <= sum(recent[1]) * 0.9;
     if (heavy || falling) return { kind: 'fadiga', text: 'Há sinais de cansaço acumulado. Uma semana leve costuma destravar mais do que forçar.', actions: ['deload'] };
-    if (rirs.length && rirs.reduce((a, b) => a + b, 0) / rirs.length > item.rir + 1) return { kind: 'esforco', text: 'Ainda sobram muitas repetições. Chegue mais perto do alvo de ' + item.rir + ' de sobra.' };
+    if (!X.BY_ID[item.ex].timed && rirs.length && rirs.reduce((a, b) => a + b, 0) / rirs.length > item.rir + 1) return { kind: 'esforco', text: 'Ainda sobram muitas repetições. Chegue mais perto do alvo de ' + item.rir + ' de sobra.' };
     if (profile.deficit) return { kind: 'deficit', text: 'Em dieta para perder peso, manter a carga já é um bom resultado.' + (profile.exp === 'retorno' ? ' Como você está voltando, ainda dá para buscar uma repetição a mais.' : '') };
     if (!rirs.length) return { kind: 'perguntar', text: 'Para sugerir o próximo passo, marque quantas repetições sobram em cada série nos próximos treinos.' };
     const actions = [];
@@ -637,12 +704,36 @@
     return {
       v: 1, id: s.id, date: s.date, planId: idOk(s.planId) ? s.planId : '', workoutId: str(s.workoutId, 2), workoutName: str(s.workoutName, 60),
       startedAt: num(s.startedAt, 0, 9e15, 0), endedAt: num(s.endedAt, 0, 9e15, 0), feel: ['leve', 'certo', 'pesado'].includes(s.feel) ? s.feel : '',
-      badDay: !!s.badDay, deload: !!s.deload, plannedTotal: Math.round(num(s.plannedTotal, 0, 200, 0)), goalDays: Math.round(num(s.goalDays, 2, 6, 3)), cardioMin: num(s.cardioMin, 0, 300, 0),
+      badDay: !!s.badDay, deload: !!s.deload, plannedTotal: Math.round(num(s.plannedTotal, 0, 200, 0)), durationMin: Math.round(num(s.durationMin, 0, 600, 0)), partial: !!s.partial, goalDays: Math.round(num(s.goalDays, 2, 6, 3)), cardioMin: num(s.cardioMin, 0, 300, 0),
       items: arr(s.items).filter(i => i && known(i.ex)).slice(0, 20).map(i => ({
         ex: i.ex, name: X.BY_ID[i.ex].name, planned: Math.round(num(i.planned, 1, 6, 3)), repMin: num(i.repMin, 1, 120, 8), repMax: num(i.repMax, 1, 120, 12),
         rir: num(i.rir, 0, 4, 3), pain: !!i.pain, skipped: !!i.skipped,
-        sets: arr(i.sets).slice(0, 12).map(x => ({ w: num(x && x.w, 0, 1000, 0), r: Math.round(num(x && x.r, 0, 600, 0)), rir: x && x.rir !== null && x.rir !== undefined ? num(x.rir, 0, 4, null) : null }))
+        sets: arr(i.sets).slice(0, 12).map(cleanSet)
       }))
+    };
+  }
+  function cleanSet(x) {
+    const set = { w: num(x && x.w, 0, 1000, 0), r: Math.round(num(x && x.r, 0, 600, 0)), rir: x && x.rir !== null && x.rir !== undefined ? num(x.rir, 0, 4, null) : null };
+    if (x && x.at) set.at = num(x.at, 0, 9e15, 0);
+    if (x && (x.auto === 1 || x.auto === -1)) set.auto = x.auto;
+    return set;
+  }
+  // Treino em andamento, inclusive os salvos pela versão anterior.
+  function cleanActive(d) {
+    if (!d || !idOk(d.id) || !isDate(d.date) || !Array.isArray(d.items) || !d.items.length) return null;
+    const items = [];
+    for (const i of d.items) {
+      if (!i || !known(i.ex) || !Array.isArray(i.sets)) return null;
+      const item = cleanItem(Object.assign({}, i, { sets: i.planned }));
+      items.push(Object.assign(item, { planned: Math.round(num(i.planned, 1, 6, 3)), sets: i.sets.slice(0, 12).map(cleanSet), pain: !!i.pain, skipped: !!i.skipped, replaced: !!i.replaced }));
+    }
+    const startedAt = num(d.startedAt, 0, 9e15, Date.now());
+    return {
+      id: d.id, planId: idOk(d.planId) ? d.planId : '', workoutId: str(d.workoutId, 2), workoutName: str(d.workoutName, 60), date: d.date, startedAt, deload: !!d.deload, items,
+      idx: Math.round(num(d.idx, 0, items.length - 1, 0)), restEndsAt: num(d.restEndsAt, 0, 9e15, 0), restTotal: num(d.restTotal, 0, 900, 0),
+      finishing: !!d.finishing, feel: ['leve', 'certo', 'pesado'].includes(d.feel) ? d.feel : 'certo', badDay: !!d.badDay, cardioMin: num(d.cardioMin, 0, 300, 0),
+      lastAt: num(d.lastAt || d.updatedAt, 0, 9e15, startedAt), updatedAt: num(d.updatedAt, 0, 9e15, 0), view: d.view === 'focus' ? 'focus' : 'all', minimized: !!d.minimized,
+      pauses: arr(d.pauses).slice(0, 20).map(p => ({ from: num(p && p.from, 0, 9e15, 0), to: num(p && p.to, 0, 9e15, 0) }))
     };
   }
 
@@ -650,7 +741,7 @@
     GOALS, EXPERIENCE, INTENSITY, EQUIPMENT, STEPS, MAJOR, PATTERN_NAMES, CLEARANCE_DAYS,
     today, addDays, diffDays, weekKey, toDate, effective, canTrain, strictestScreening, clearanceExpired, chooseSplit, buildPlan, estimateMinutes,
     weeklyVolume, volumeReport, alternatives, allowed, replaceItem, addItem, removeItem,
-    isDeload, sessionItem, ceilings, floors, exposures, suggest, isStalled, diagnose, review,
+    isDeload, sessionItem, ceilings, floors, exposures, suggest, nextSet, workingWeight, referenceWeight, isStale, elapsedMs, durationMin, progressOf, cleanActive, isStalled, diagnose, review,
     counts, weekStats, nextWorkoutIndex, records, e1rm, cleanProfile, cleanPlan, cleanSession
   };
   root.Engine = api;

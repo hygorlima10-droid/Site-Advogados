@@ -13,7 +13,7 @@
   const S = {
     ready: false, mode: 'local', profile: null, plan: null, sessions: [], active: null,
     tab: 'hoje', inWorkout: false, onb: null, preview: null,
-    input: { w: null, r: 10, rir: null }, editSet: null, suggestion: null, pick: null,
+    input: { w: null, r: 10, rir: null }, hint: '', autoSet: null, stale: false, editSet: null, suggestion: null, pick: null,
     dismissed: new Set(), open: new Set(), historyCount: 10, allRecords: false, freshPlate: false
   };
 
@@ -29,13 +29,15 @@
     let html, nav = '';
     if (S.preview) html = V.preview(S);
     else if (S.onb) html = V.onboarding(S);
+    else if (S.stale && S.active) html = V.stale(S);
     else if (S.inWorkout && S.active) html = V.workout(S);
     else {
       html = ({ hoje: V.today, fichas: V.plans, evolucao: V.progress, voce: V.you })[S.tab](S);
-      nav = V.tabs(S.tab);
+      nav = S.mode === 'offline' ? '' : V.tabs(S.tab);
     }
     const banner = S.mode === 'local' && !S.onb && !S.preview && S.tab === 'hoje' && !S.inWorkout ? '<div class="note">Seus dados estão salvos só neste navegador.</div>' : '';
-    $app.innerHTML = `<main id="main" class="page ${nav ? '' : 'full'}">${html}${banner}</main>${nav}`;
+    const off = S.mode === 'offline' && !S.inWorkout ? `<div class="note">Sem conexão. Dá para terminar o treino: ele fica neste aparelho e vai para a sua conta depois. ${btn('reconnect', 'Tentar conectar', 'small')}</div>` : '';
+    $app.innerHTML = `<main id="main" class="page ${nav ? '' : 'full'}">${off}${html}${banner}</main>${nav}`;
     if (opts.top) window.scrollTo(0, 0);
     const same = key && !opts.top ? $app.querySelector(`[data-k="${CSS.escape(key)}"]`) : null;
     if (same && !same.disabled) same.focus({ preventScroll: true });
@@ -136,33 +138,77 @@
     S.active = {
       id: uid('s'), planId: S.plan.id, workoutId: w.id, workoutName: w.name, date: E.today(), startedAt: Date.now(), deload,
       items: w.items.map(i => { const s = E.sessionItem(i, deload); return Object.assign(s, { planned: s.sets, sets: [], pain: false, skipped: false }); }),
-      idx: 0, restEndsAt: 0, restTotal: 0, finishing: false, feel: 'certo', badDay: false, cardioMin: S.plan.cardio
+      idx: 0, restEndsAt: 0, restTotal: 0, finishing: false, feel: 'certo', badDay: false, cardioMin: S.plan.cardio,
+      view: 'all', minimized: false, pauses: []
     };
     S.inWorkout = true; S.pick = null;
     prepare(); saveDraft(); render({ top: true });
   }
-  const saveDraft = () => Store.saveActive(S.active);
+  // lastAt = última ação da pessoa; é o que define um treino abandonado.
+  function saveDraft() {
+    if (S.active) S.active.lastAt = Date.now();
+    return Store.saveActive(S.active);
+  }
 
   // Meta e valores iniciais da próxima série.
   function prepare() {
     const a = S.active, it = a.items[a.idx], ex = X.BY_ID[it.ex];
     S.editSet = null;
-    const plan = { ex: it.ex, sets: it.planned, repMin: it.repMin, repMax: it.repMax, rir: it.rir, pyramid: it.pyramid };
+    const goal = { ex: it.ex, sets: it.planned, repMin: it.repMin, repMax: it.repMax, rir: it.rir, pyramid: it.pyramid };
     const step = S.profile.steps[ex.eq] !== undefined ? S.profile.steps[ex.eq] : E.STEPS[ex.eq];
-    S.suggestion = E.suggest(plan, E.exposures(it.ex, S.sessions), { today: a.date, step, deload: a.deload });
+    S.suggestion = E.suggest(goal, E.exposures(it.ex, S.sessions), { today: a.date, step, deload: a.deload });
     const n = it.sets.length, i = Math.min(n, S.suggestion.reps.length - 1);
     const prev = it.sets[n - 1];
     const suggested = S.suggestion.weights[i];
     // Se a carga da série anterior fugiu da meta, repete o que foi feito hoje.
-    const w = prev && (!it.pyramid || suggested === null) ? prev.w : suggested;
+    let w = prev && (!it.pyramid || suggested === null) ? prev.w : suggested;
+    S.hint = ''; S.autoSet = null;
+    const adj = prev ? E.nextSet({
+      item: goal, setIndex: n - 1, set: prev, step, calibrating: S.suggestion.kind === 'calibrar', raised: it.sets.some(x => x.auto === 1),
+      noRaise: S.profile.screening.status !== 'ok' || a.deload || it.pain || it.pyramid || ['retorno', 'dor'].includes(S.suggestion.kind)
+    }) : null;
+    if (adj) { w = adj.w; S.hint = adj.note; if (adj.dir) S.autoSet = { w: adj.w, dir: adj.dir }; }
     S.input = { w, r: S.suggestion.reps[i], rir: null };
   }
 
+  // Na visão do treino inteiro, rola até o exercício atual em vez de voltar ao topo.
+  function showCurrent() {
+    if (S.active.view === 'focus') return render({ top: true });
+    render();
+    const card = $app.querySelector('.ex-card.current');
+    if (!card) return;
+    card.scrollIntoView({ block: 'start' });
+    card.querySelector('.ex-title').focus({ preventScroll: true });
+  }
   function goTo(i) {
     const a = S.active;
     a.idx = Math.max(0, Math.min(a.items.length - 1, i));
-    prepare(); saveDraft(); render({ top: true });
+    prepare(); saveDraft(); showCurrent();
   }
+  function checkStale() {
+    if (!S.active || S.active.finishing || !E.isStale(S.active)) return false;
+    S.stale = true; S.inWorkout = false;
+    return true;
+  }
+  // O tempo abandonado não entra na duração do treino.
+  function closePause() {
+    const a = S.active;
+    a.pauses = (a.pauses || []).concat({ from: a.lastAt || a.startedAt, to: Date.now() });
+    S.stale = false; a.minimized = false; S.inWorkout = true;
+  }
+  function askFinish() {
+    const a = S.active, p = E.progressOf(a), any = a.items.some(i => i.sets.length);
+    const end = () => { a.finishing = true; a.restEndsAt = 0; saveDraft(); render({ top: true }); };
+    if (any && p.done >= p.planned) return end();
+    openSheet(any ? 'Encerrar antes do fim?' : 'Encerrar treino', `
+      <p>${any ? 'Você fez ' + p.done + ' de ' + p.planned + ' séries (' + p.pct + '%). O que foi registrado pode ser salvo como treino incompleto.' : 'Nenhuma série registrada ainda.'}</p>
+      ${any ? btn('end-partial', 'Salvar como incompleto', 'primary block') : ''}${btn('end-keep', 'Continuar treinando', any ? 'block' : 'primary block')}${btn('end-drop', 'Descartar treino', 'danger block')}`, act => {
+      closeSheet();
+      if (act === 'end-partial') end();
+      if (act === 'end-drop') actions.discard();
+    });
+  }
+
   function nextPending(from) {
     const a = S.active;
     for (let k = 1; k <= a.items.length; k++) {
@@ -179,10 +225,21 @@
     const w = bodyweight ? 0 : Number(S.input.w);
     if (!(r > 0)) return toast(ex.timed ? 'Informe os segundos.' : 'Informe as repetições.');
     if (!bodyweight && !(w > 0)) return toast('Informe a carga em kg.');
-    const set = { w: Math.min(1000, w), r: Math.min(600, r), rir: ex.timed ? null : S.input.rir };
+    if (S.input.rir === null) {
+      const field = $app.querySelector('.effort');
+      if (field) { field.classList.add('missing'); field.scrollIntoView({ block: 'center' }); }
+      return toast('Marque o esforço para concluir a série.');
+    }
+    $toast.hidden = true;
+    const set = { w: Math.min(1000, w), r: Math.min(600, r), rir: S.input.rir };
     if (S.editSet !== null) {
+      const old = it.sets[S.editSet];
+      if (old.at) set.at = old.at;
+      if (old.auto && old.w === set.w) set.auto = old.auto;
       it.sets[S.editSet] = set; prepare(); saveDraft(); return render();
     }
+    set.at = Date.now();
+    if (S.autoSet && S.autoSet.w === set.w) set.auto = S.autoSet.dir;
     it.sets.push(set); it.skipped = false;
     const mate = it.ss ? a.items.find(o => o !== it && o.ss === it.ss) : null;
     // Super série: vai direto para o par; o descanso vem depois do segundo.
@@ -229,7 +286,7 @@
     const a = S.active, it = a.items[a.idx];
     it.skipped = true; a.restEndsAt = 0;
     const nx = nextPending(a.idx);
-    if (nx >= 0) goTo(nx); else { a.finishing = true; saveDraft(); render({ top: true }); }
+    if (nx >= 0) goTo(nx); else { saveDraft(); render(); askFinish(); }
   }
 
   let saving = false;
@@ -237,12 +294,14 @@
     const a = S.active;
     if (saving || !a) return;
     saving = true;
+    const p = E.progressOf(a), lastSet = Math.max(0, ...a.items.flatMap(i => i.sets.map(x => x.at || 0)));
     const session = E.cleanSession({
-      id: a.id, date: a.date, planId: a.planId, workoutId: a.workoutId, workoutName: a.workoutName, startedAt: a.startedAt, endedAt: Date.now(),
+      id: a.id, date: a.date, planId: a.planId, workoutId: a.workoutId, workoutName: a.workoutName, startedAt: a.startedAt, endedAt: lastSet || Date.now(),
+      durationMin: E.durationMin(a), partial: p.done < p.planned,
       feel: a.feel, badDay: a.badDay, deload: a.deload, goalDays: S.plan.days,
       // 5. conta o treino inteiro, inclusive o que não foi feito
-      plannedTotal: a.items.filter(i => !i.replaced).reduce((t, i) => t + i.planned, 0), cardioMin: Number(a.cardioMin) || 0,
-      items: a.items.filter(i => i.sets.length || i.pain)
+      plannedTotal: p.planned, cardioMin: Number(a.cardioMin) || 0,
+      items: a.items.filter(i => i.sets.length || i.pain || i.skipped)
     });
     const before = E.weekStats(S.sessions, S.plan.days), oldBest = E.records(S.sessions);
     S.sessions = S.sessions.filter(s => s.id !== session.id).concat(session);
@@ -251,13 +310,20 @@
     S.active = null; S.inWorkout = false; S.tab = 'hoje'; location.hash = 'hoje';
     S.freshPlate = after.plates > before.plates;
     render({ top: true });
-    const lines = `${after.plates > before.plates ? '<div class="note ok"><b>Semana cumprida.</b> Um novo par de anilhas entrou na sua barra.</div>' : `<p>${after.done} de ${after.goal} treinos nesta semana.</p>`}
+    const sum = [session.durationMin ? 'Duração: ' + session.durationMin + ' min.' : '', session.partial ? 'Salvo como incompleto (' + p.pct + '% das séries).' : ''].join(' ').trim();
+    const lines = `${sum ? '<p>' + sum + '</p>' : ''}${S.mode === 'offline' ? '<div class="note">Salvo neste aparelho. Vai para a sua conta quando o app abrir com conexão.</div>' : ''}${after.plates > before.plates ? '<div class="note ok"><b>Semana cumprida.</b> Um novo par de anilhas entrou na sua barra.</div>' : `<p>${after.done} de ${after.goal} treinos nesta semana.</p>`}
       ${prs.length ? `<div class="panel"><h3>Recordes de hoje</h3><ul class="list">${prs.map(id => `<li>${esc(X.BY_ID[id].name)}: ${best[id].w ? V.nf.format(best[id].w) + ' kg × ' : ''}${best[id].r}</li>`).join('')}</ul></div>` : ''}
       ${session.cardioMin ? '' : S.plan.cardio ? '<p class="muted">Se ainda der, o cardio conta a favor.</p>' : ''}`;
     openSheet('Treino salvo', lines);
     const pending = Store.saveSession(session); // já deixa uma cópia neste aparelho
     saving = false;
     const ok = await pending;
+    if (ok === false && S.mode !== 'cloud' && !S.active) {
+      // Nada foi gravado: o treino volta a ficar em andamento.
+      S.active = a; S.sessions = S.sessions.filter(x => x.id !== session.id);
+      Store.saveActive(a); closeSheet(); render({ top: true });
+      return toast('Não foi possível gravar neste aparelho. Libere espaço ou faça um backup.', 'Backup', exportData, 0);
+    }
     if (ok !== false && !S.active) Store.saveActive(null); // não apaga um treino começado enquanto salvava
   }
 
@@ -284,8 +350,17 @@
     slot.querySelector('.fill').style.transform = `scaleX(${frac})`;
     timerShown = true;
   }
-  setInterval(() => { if (S.inWorkout && S.active && S.active.restEndsAt) drawTimer(); }, 250);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && timerShown) drawTimer(); });
+  setInterval(() => {
+    if (!S.inWorkout || !S.active) return;
+    if (S.active.restEndsAt) drawTimer();
+    const el = $app.querySelector('[data-elapsed]'), text = V.clock(E.elapsedMs(S.active));
+    if (el && el.textContent !== text) el.textContent = text;
+  }, 250);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    if (S.inWorkout && checkStale()) return render({ top: true });
+    if (timerShown) drawTimer();
+  });
 
   // ---------- backup ----------
   async function exportData() {
@@ -377,13 +452,21 @@
     },
     start: el => { if (!blockedNow()) startWorkout(Number(el.dataset.i)); },
     pick: el => { S.pick = Number(el.dataset.i); render(); },
-    resume: () => { if (blockedNow()) return; S.inWorkout = true; prepare(); render({ top: true }); },
-    leave: () => { S.inWorkout = false; saveDraft(); render({ top: true }); },
-    discard: () => confirmSheet('Descartar treino', 'As séries deste treino serão apagadas.', 'Descartar', () => { S.active = null; S.inWorkout = false; Store.saveActive(null); render({ top: true }); }),
-    goto: el => goTo(Number(el.dataset.i)),
+    resume: () => {
+      if (blockedNow()) return;
+      if (checkStale()) return render({ top: true });
+      S.inWorkout = true; S.active.minimized = false; prepare(); saveDraft(); showCurrent();
+    },
+    leave: () => { S.inWorkout = false; S.active.minimized = true; saveDraft(); render({ top: true }); },
+    discard: () => confirmSheet('Descartar treino', 'As séries deste treino serão apagadas.', 'Descartar', () => { S.active = null; S.inWorkout = false; S.stale = false; Store.saveActive(null); render({ top: true }); }),
+    view: el => { S.active.view = el.dataset.f === 'focus' ? 'focus' : 'all'; saveDraft(); showCurrent(); },
+    'stale-continue': () => { if (blockedNow()) return; closePause(); prepare(); saveDraft(); showCurrent(); },
+    'stale-save': () => { closePause(); S.active.finishing = true; S.active.restEndsAt = 0; Store.saveActive(S.active); render({ top: true }); },
+    reconnect: () => boot({}),
+    goto: el => { const i = Number(el.dataset.i); if (i !== S.active.idx || S.editSet !== null) goTo(i); },
     next: () => { const n = nextPending(S.active.idx); goTo(n >= 0 ? n : S.active.idx + 1); },
-    finish: () => { S.active.finishing = true; S.active.restEndsAt = 0; saveDraft(); render({ top: true }); },
-    unfinish: () => { S.active.finishing = false; prepare(); saveDraft(); render({ top: true }); },
+    finish: askFinish,
+    unfinish: () => { if (E.isStale(S.active)) closePause(); S.active.finishing = false; prepare(); saveDraft(); render({ top: true }); },
     'save-session': saveSession,
     step: el => {
       const f = el.dataset.f, it = S.active.items[S.active.idx], ex = X.BY_ID[it.ex];
@@ -394,7 +477,14 @@
       if (field) field.value = next;
     },
     log: logSet,
-    'edit-set': el => { const i = Number(el.dataset.i), s = S.active.items[S.active.idx].sets[i]; S.editSet = i; S.input = { w: s.w || null, r: s.r, rir: s.rir }; render(); },
+    'edit-set': el => {
+      const x = Number(el.dataset.x), i = Number(el.dataset.i);
+      if (x !== S.active.idx) { S.active.idx = x; prepare(); }
+      const set = S.active.items[x].sets[i];
+      S.editSet = i; S.input = { w: set.w || null, r: set.r, rir: set.rir }; render();
+      const form = $app.querySelector('[data-act="log"]');
+      if (form) form.scrollIntoView({ block: 'center' });
+    },
     'cancel-edit': () => { prepare(); render(); },
     'del-set': () => { S.active.items[S.active.idx].sets.splice(S.editSet, 1); prepare(); saveDraft(); render(); },
     'extra-set': () => { const it = S.active.items[S.active.idx]; it.planned = Math.min(6, it.planned + 1); prepare(); saveDraft(); render(); },
@@ -508,7 +598,7 @@
       return render();
     }
     if (S.active) {
-      if (name === 'rir') { S.input.rir = Number(value); return; }
+      if (name === 'rir') { S.input.rir = Number(value); const f = el.closest('.effort'); if (f) f.classList.remove('missing'); return; }
       if (name === 'w' || name === 'r') { S.input[name] = value === '' ? null : Number(value.replace(',', '.')); return; }
       if (name === 'feel') { S.active.feel = value; saveDraft(); return; }
       if (name === 'badDay') { S.active.badDay = checked; saveDraft(); return; }
@@ -544,21 +634,25 @@
   });
 
   // ---------- início ----------
-  async function boot(saved, localOnly) {
+  async function boot(saved, mode) {
+    S.ready = false;
     const loading = () => { $app.innerHTML = '<main id="main" class="page"><p class="loading" role="status">Carregando seus treinos…</p></main>'; };
     try {
-      const data = await Store.init(saveError, localOnly);
+      const data = mode === 'offline' ? Store.initOffline() : await Store.init(saveError, mode === 'local');
+      if (!data) throw new Error('offline');
       S.mode = Store.mode();
       S.profile = E.cleanProfile(data.profile);
       S.plan = E.cleanPlan(data.plan);
       S.sessions = (data.sessions || []).map(E.cleanSession).filter(Boolean);
-      const a = data.active;
-      if (a && Array.isArray(a.items) && a.items.length && a.items.every(i => X.BY_ID[i.ex] && Array.isArray(i.sets))) S.active = a;
+      S.active = E.cleanActive(data.active);
+      S.inWorkout = false; S.stale = false;
     } catch (e) {
       const nodb = e && e.message === 'nodb';
-      $app.innerHTML = `<main id="main" class="page full"><h1>${nodb ? 'Não foi possível acessar seus dados' : 'Não foi possível carregar'}</h1><p>Seus dados não foram apagados. Verifique a conexão e se você entrou na sua conta, e tente de novo.</p>${btn('reload', 'Tentar de novo', 'primary block')}${nodb ? btn('local-only', 'Usar só neste navegador', 'quiet block') + '<p class="muted">O que for registrado assim não aparece na sua conta.</p>' : ''}</main>`;
+      const kept = Store.initOffline();
+      $app.innerHTML = `<main id="main" class="page full"><h1>${nodb ? 'Não foi possível acessar seus dados' : 'Não foi possível carregar'}</h1><p>Seus dados não foram apagados. Verifique a conexão e se você entrou na sua conta, e tente de novo.</p>${btn('reload', 'Tentar de novo', 'primary block')}${kept ? btn('offline', 'Continuar o treino deste aparelho', 'block') : ''}${nodb ? btn('local-only', 'Usar só neste navegador', 'quiet block') + '<p class="muted">O que for registrado assim não aparece na sua conta.</p>' : ''}</main>`;
       actions.reload = () => { loading(); boot(saved); };
-      actions['local-only'] = () => { loading(); boot(saved, true); };
+      actions['local-only'] = () => { loading(); boot(saved, 'local'); };
+      actions.offline = () => { loading(); boot(saved, 'offline'); };
       return;
     }
     S.ready = true;
@@ -567,7 +661,8 @@
     if (!S.profile || !S.plan) S.onb = newOnboarding('welcome', S.profile);
     // Uma nova versão da página recarrega a tela: devolve o que estava sendo preenchido.
     if (saved && saved.onb && saved.onb.profile) S.onb = saved.onb;
-    if (saved && saved.inWorkout && S.active && E.canTrain(S.profile, S.plan) === 'ok') { S.inWorkout = true; prepare(); }
+    // Fechar o app não encerra o treino: reabre direto nele, a menos que a pessoa tenha saído de propósito.
+    if (S.active && !S.onb && E.canTrain(S.profile, S.plan) === 'ok' && !checkStale() && !S.active.minimized) { S.inWorkout = true; prepare(); }
     render();
   }
 

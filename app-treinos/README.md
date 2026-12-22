@@ -6,4 +6,4 @@ Publicado como artefato: https://claude.ai/artifact/51uxudzmDxaoJNz1QapF1f
 
 Capacidades declaradas no artefato: `db`, `user`, `downloads`.
 
-Testes: `node app-treinos/test/engine.test.js` e `node app-treinos/test/regress.js`.
+Testes: `node app-treinos/test/engine.test.js` , `node app-treinos/test/regress.js` e `node app-treinos/test/treino.test.js`.
