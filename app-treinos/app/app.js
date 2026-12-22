@@ -35,7 +35,15 @@
   function markTab() {
     $app.querySelectorAll('.tabs a').forEach(a => a.getAttribute('href') === '#' + S.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   }
-  function arrive(tab) { S.tab = tab; markTab(); setHash(); }
+  const visited = new Set();
+  // A entrada toca uma vez por aba, e nunca escondida atrás de uma comemoração.
+  function welcome(tab) {
+    if (!paged() || visited.has(tab) || $layer.firstChild) return;
+    if (S.medals && E.MEDAL_IDS.some(id => S.medals.earned[id] && !S.medals.seen[id])) return;
+    visited.add(tab);
+    window.Motion.enter(pageOf(tab));
+  }
+  function arrive(tab) { S.tab = tab; markTab(); setHash(); welcome(tab); }
   function buildPager() {
     document.body.classList.add('paged');
     window.scrollTo(0, 0);
@@ -45,6 +53,8 @@
     pager.scrollLeft = TABS.indexOf(S.tab) * pager.clientWidth;
     pager.addEventListener('scroll', () => {
       const at = pager.scrollLeft / pager.clientWidth;
+      // A entrada começa quando a aba aparece na borda, nunca com ela já na tela.
+      if (tapped === null && Math.abs(at - TABS.indexOf(S.tab)) > .02) welcome(TABS[at > TABS.indexOf(S.tab) ? Math.ceil(at) : Math.floor(at)] || S.tab);
       // Numa troca por toque no menu, as abas do caminho não contam.
       if (tapped !== null) { if (Math.abs(at - tapped) * pager.clientWidth < 2) tapped = null; }
       else if (TABS[Math.round(at)] && TABS[Math.round(at)] !== S.tab) arrive(TABS[Math.round(at)]);
@@ -52,7 +62,7 @@
       settle = setTimeout(setInert, 140);
     }, { passive: true });
     ['pointerdown', 'touchstart', 'wheel'].forEach(t => pager.addEventListener(t, () => { tapped = null; }, { passive: true }));
-    setInert(); markTab(); setHash();
+    setInert(); markTab(); setHash(); welcome(S.tab);
   }
   function go(tab) {
     if (!paged()) { S.tab = tab; setHash(); return render({ top: true }); }
@@ -144,6 +154,7 @@
     $layer.innerHTML = '';
     $app.inert = false;
     if (returnTo && document.contains(returnTo)) returnTo.focus({ preventScroll: true });
+    welcome(S.tab);
   }
 
   // ---------- avisos e folhas ----------
@@ -363,17 +374,23 @@
     set.at = Date.now();
     if (S.autoSet && S.autoSet.w === set.w) set.auto = S.autoSet.dir;
     it.sets.push(set); it.skipped = false;
+    const row = 'set' + a.idx + '-' + (it.sets.length - 1), from = a.idx;
+    const celebrateSet = () => {
+      window.Motion.setDone($app.querySelector(`[data-k="${row}"]`));
+      if (a.idx !== from) window.Motion.nextExercise($app.querySelector('.ex-card.current'));
+    };
     if (!it.sets.some(x => x.stages)) it.techDone = false;
     let without = '';
     if (E.pendingStage(it, a.level)) {
       if (stageWeight(it) !== null) {
         a.restEndsAt = 0;
         if (it.method === 'rp') { a.restTotal = 15; a.restEndsAt = Date.now() + 15000; }
-        prepare(); saveDraft(); return showForm();
+        prepare(); saveDraft(); showForm(); return celebrateSet();
       }
       it.techDone = true; without = 'Não há carga menor neste equipamento; hoje sem drop set.';
     } else if (it.method && !it.techDone && it.sets.length === it.planned && set.rir === 0) without = 'Você já chegou ao limite; hoje sem técnica.';
     advance();
+    celebrateSet();
     if (without) toast(without);
   }
 
@@ -473,11 +490,13 @@
     S.active = null; S.inWorkout = false; S.tab = 'hoje'; setHash();
     holding = true; // a comemoração espera o treino ser gravado
     render({ top: true });
-    const sum = [session.durationMin ? 'Duração: ' + session.durationMin + ' min.' : '', session.partial ? 'Salvo como incompleto (' + p.pct + '% das séries).' : ''].join(' ').trim();
-    const lines = `${sum ? '<p>' + sum + '</p>' : ''}${S.mode === 'offline' ? '<div class="note">Salvo neste aparelho. Vai para a sua conta quando o app abrir com conexão.</div>' : ''}${after.plates > before.plates ? V.barbell(after.plates) + '<div class="note ok"><b>Semana cumprida.</b> ' + (after.plates % 6 === 0 ? 'Barra completa, com seis anilhas.' : after.plates > 6 && after.plates % 6 === 1 ? 'Você começou uma barra nova; as anteriores continuam contadas.' : 'Uma anilha nova entrou na sua barra.') + '</div>' : `<p>${after.done} de ${after.goal} treinos nesta semana.</p>`}
+    const numbers = [[session.durationMin, 'minutos'], [a.items.reduce((t, i) => t + i.sets.length, 0), 'séries'], [V.liftedKg(a), 'kg movidos']].filter(n => n[0] > 0);
+    const lines = `<div class="big3">${numbers.map(([v, l]) => `<div><b class="big">${V.nf.format(v)}</b><span class="muted">${l}</span></div>`).join('')}</div>
+      ${session.partial ? '<p>Salvo como incompleto (' + p.pct + '% das séries).</p>' : ''}${S.mode === 'offline' ? '<div class="note">Salvo neste aparelho. Vai para a sua conta quando o app abrir com conexão.</div>' : ''}${after.plates > before.plates ? V.barbell(after.plates) + '<div class="note ok"><b>Semana cumprida.</b> ' + (after.plates % 6 === 0 ? 'Barra completa, com seis anilhas.' : after.plates > 6 && after.plates % 6 === 1 ? 'Você começou uma barra nova; as anteriores continuam contadas.' : 'Uma anilha nova entrou na sua barra.') + '</div>' : `<p>${after.done} de ${after.goal} treinos nesta semana.</p>`}
       ${prs.length ? `<div class="panel"><h3>Recordes de hoje</h3><ul class="list">${prs.map(id => `<li>${esc(X.BY_ID[id].name)}: ${best[id].w ? V.nf.format(best[id].w) + ' kg × ' : ''}${best[id].r}</li>`).join('')}</ul></div>` : ''}
       ${session.cardioMin ? '' : S.plan.cardio ? '<p class="muted">Se ainda der, o cardio conta a favor.</p>' : ''}`;
     openSheet('Treino salvo', lines);
+    if (!window.Motion.reduced()) $sheet.querySelectorAll('.big3 .big').forEach(window.Motion.countUp);
     if (after.plates > before.plates) window.Art.loadBar($sheet.querySelector('.bar-svg'), true);
     const pending = Store.saveSession(session); // já deixa uma cópia neste aparelho
     saving = false;
@@ -510,11 +529,11 @@
     const text = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
     const frac = Math.min(1, left / Math.max(1, a.restTotal));
     if (!slot.firstChild) {
-      slot.innerHTML = `<div class="timer"><div class="row between"><div><span class="muted">Descanso</span> <b class="big" data-t></b></div><div class="row">${btn('rest-adj', '−15', 'small', 'data-d="-15" aria-label="Menos 15 segundos"')}${btn('rest-adj', '+15', 'small', 'data-d="15" aria-label="Mais 15 segundos"')}${btn('rest-stop', 'Pular', 'small quiet', 'aria-label="Pular descanso"')}</div></div><div class="track"><div class="fill"></div></div></div>`;
+      slot.innerHTML = `<div class="timer"><div class="dial"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><circle class="arc" cx="32" cy="32" r="28"/></svg><b data-t></b></div><span class="label">Descanso</span><div class="row">${btn('rest-adj', '−15', 'small', 'data-d="-15" aria-label="Menos 15 segundos"')}${btn('rest-adj', '+15', 'small', 'data-d="15" aria-label="Mais 15 segundos"')}${btn('rest-stop', 'Pular', 'small quiet', 'aria-label="Pular descanso"')}</div></div>`;
       slot.style.display = 'contents';
     }
     slot.querySelector('[data-t]').textContent = text;
-    slot.querySelector('.fill').style.transform = `scaleX(${frac})`;
+    slot.querySelector('.arc').style.strokeDashoffset = 175.93 * (1 - frac);
     timerShown = true;
   }
   setInterval(() => {

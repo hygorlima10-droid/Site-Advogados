@@ -115,5 +115,49 @@
     return { stop() { clearTimeout(timer); drag.stop(); } };
   }
 
-  root.Motion = { reduced, sweep, introCoin, detail, celebrate };
+  function countUp(el) {
+    const end = Number(el.textContent.replace(/\./g, ''));
+    if (!Number.isInteger(end) || end <= 0) return;
+    const t0 = performance.now(), final = el.textContent;
+    const step = t => {
+      const k = Math.min(1, (t - t0) / 650);
+      el.textContent = k < 1 ? Math.round(end * (1 - Math.pow(1 - k, 3))).toLocaleString('pt-BR') : final;
+      if (k < 1 && el.isConnected) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  const grow = (el, delay) => anim(el, [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: 600, delay });
+
+  // Entrada de uma aba: só na primeira visita.
+  function enter(page) {
+    if (reduced() || !page || !page.animate) return;
+    $$('.page>*:not(.hero-medal)', page).slice(0, 6).forEach((el, i) => anim(el, [{ opacity: 0, transform: 'translateY(16px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: i * 55 }));
+    $$('.big', page).forEach(countUp);
+    $$('.vol .bar', page).forEach((el, i) => grow(el, 150 + i * 45));
+    const line = $('.chart .line', page);
+    if (line) {
+      const len = line.getTotalLength();
+      anim(line, [{ strokeDasharray: len, strokeDashoffset: len }, { strokeDasharray: len, strokeDashoffset: 0 }], { duration: 800, delay: 250, easing: 'cubic-bezier(.77,0,.175,1)' });
+      $$('.chart .dot', page).forEach((el, i) => anim(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay: 300 + i * 60 }));
+    }
+    $$('[data-ring]', page).forEach(el => anim(el, [{ strokeDashoffset: el.getAttribute('stroke-dasharray') }, { strokeDashoffset: el.getAttribute('stroke-dashoffset') }], { duration: 900, delay: 250 }));
+    $$('[data-pop]', page).slice(0, 9).forEach((el, i) => anim(el, [{ opacity: 0, transform: 'perspective(400px) rotateY(-70deg) scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 520, delay: 180 + i * 60 }));
+    loadBar($('.bar-svg', page));
+    introCoin($('.hero-medal .c3d', page));
+  }
+  const loadBar = (svg, onlyLast) => root.Art.loadBar(svg, onlyLast);
+
+  // Série concluída: o número salta e um brilho verde passa pela linha.
+  function setDone(row) {
+    if (reduced() || !row || !row.animate) return;
+    anim(row, [{ backgroundColor: 'rgba(123,224,168,.38)' }, { backgroundColor: 'rgba(123,224,168,0)' }], { duration: 900, easing: 'ease-out' });
+    const n = row.querySelector('b,span');
+    if (n) anim(n, [{ transform: 'scale(.5)' }, { transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 320 });
+  }
+  function nextExercise(card) {
+    if (reduced() || !card || !card.animate) return;
+    anim(card, [{ opacity: .2, transform: 'translateX(40px)' }, { opacity: 1, transform: 'none' }], { duration: 320 });
+  }
+
+  root.Motion = { reduced, sweep, introCoin, detail, celebrate, enter, countUp, setDone, nextExercise };
 })(window);
