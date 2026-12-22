@@ -14,7 +14,7 @@
   const S = {
     ready: false, mode: 'local', profile: null, plan: null, sessions: [], active: null,
     tab: 'hoje', inWorkout: false, onb: null, preview: null,
-    input: { w: null, r: 10, rir: null }, hint: '', autoSet: null, stale: false, editSet: null, suggestion: null, pick: null,
+    input: { w: null, r: 10, rir: null }, hint: '', autoSet: null, stale: false, editSet: null, backTo: null, suggestion: null, pick: null,
     medals: null, dismissed: new Set(), open: new Set(), historyCount: 10, allRecords: false, editW: null, chartEx: '', chartPoint: null
   };
 
@@ -106,6 +106,7 @@
       document.body.classList.remove('paged');
       $app.innerHTML = `<main id="main" class="page full">${html}</main>`;
       if (opts.top) window.scrollTo(0, 0);
+      nameInHeader();
     } else {
       if (!paged()) buildPager();
       else {
@@ -324,16 +325,12 @@
     return E.stageLoad(it.method, done.length ? done[done.length - 1].w : last.w, step);
   }
 
-  // Na visão do treino inteiro, rola até o exercício atual em vez de voltar ao topo.
-  function showCurrent() {
-    if (S.active.view === 'focus') { render({ top: true }); return clearRest(); }
-    render();
-    const card = $app.querySelector('.ex-card.current');
-    if (!card) return;
-    card.scrollIntoView({ block: 'start' });
-    card.querySelector('.ex-title').focus({ preventScroll: true });
-    clearRest();
+  function showCurrent() { render({ top: true }); clearRest(); }
+  function nameInHeader() {
+    const head = $app.querySelector('.wk-head'), h = $app.querySelector('.exercise h1');
+    if (head && h) head.classList.toggle('named', h.getBoundingClientRect().bottom < head.getBoundingClientRect().bottom);
   }
+  window.addEventListener('scroll', nameInHeader, { passive: true });
   // Com o descanso rodando, rola o suficiente para "Concluir série" ficar acima do cronômetro.
   function clearRest() {
     const bar = $app.querySelector('.timer'), log = $app.querySelector('[data-act="log"]');
@@ -343,6 +340,7 @@
   }
   function goTo(i) {
     const a = S.active;
+    S.backTo = null;
     a.idx = Math.max(0, Math.min(a.items.length - 1, i));
     prepare(); saveDraft(); showCurrent();
   }
@@ -398,7 +396,9 @@
       if (old.at) set.at = old.at;
       if (old.auto && old.w === set.w) set.auto = old.auto;
       if (old.stages) set.stages = old.stages;
-      it.sets[S.editSet] = set; prepare(); saveDraft(); return render();
+      it.sets[S.editSet] = set;
+      if (S.backTo !== null) return goTo(S.backTo);
+      prepare(); saveDraft(); return render();
     }
     set.at = Date.now();
     if (S.autoSet && S.autoSet.w === set.w) set.auto = S.autoSet.dir;
@@ -406,7 +406,7 @@
     const row = 'set' + a.idx + '-' + (it.sets.length - 1), from = a.idx;
     const celebrateSet = () => {
       window.Motion.setDone($app.querySelector(`[data-k="${row}"]`));
-      if (a.idx !== from) window.Motion.nextExercise($app.querySelector('.ex-card.current'));
+      if (a.idx !== from) window.Motion.nextExercise($app.querySelector('.exercise'));
     };
     if (!it.sets.some(x => x.stages)) it.techDone = false;
     let without = '';
@@ -558,7 +558,7 @@
   }
   function beep() {
     window.__beeps = (window.__beeps || 0) + 1;
-    if (!soundOn() || !audio) return;
+    if (!soundOn() || !audio || audio.state !== 'running') return; // bipe atrasado confunde mais que ajuda
     try {
       [0, .22, .44].forEach((at, i) => {
         const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
@@ -826,13 +826,18 @@
       if (checkStale()) return render({ top: true });
       S.inWorkout = true; S.active.minimized = false; prepare(); saveDraft(); showCurrent();
     },
-    leave: () => { S.inWorkout = false; S.active.minimized = true; saveDraft(); render({ top: true }); },
+    leave: () => { S.inWorkout = false; S.active.minimized = true; S.backTo = null; saveDraft(); render({ top: true }); },
     discard: () => confirmSheet('Descartar treino', 'As séries deste treino serão apagadas.', 'Descartar', () => { S.active = null; S.inWorkout = false; S.stale = false; Store.saveActive(null); render({ top: true }); }),
-    view: el => { S.active.view = el.dataset.f === 'focus' ? 'focus' : 'all'; saveDraft(); showCurrent(); },
+    list: () => openSheet('Treino ' + S.active.workoutId, V.workoutList(S), (act, el) => {
+      if (act === 'pick-finish') { closeSheet(); return askFinish(); }
+      if (act !== 'pick') return;
+      const i = Number(el.dataset.i);
+      closeSheet();
+      if (i !== S.active.idx || S.editSet !== null) goTo(i);
+    }),
     'stale-continue': () => { if (blockedNow()) return; closePause(); prepare(); saveDraft(); showCurrent(); },
     'stale-save': () => { closePause(); S.active.finishing = true; S.active.restEndsAt = 0; Store.saveActive(S.active); render({ top: true }); },
     reconnect: () => boot({}),
-    goto: el => { const i = Number(el.dataset.i); if (i !== S.active.idx || S.editSet !== null) goTo(i); },
     next: () => { const n = nextPending(S.active.idx); goTo(n >= 0 ? n : S.active.idx + 1); },
     finish: askFinish,
     unfinish: () => { if (E.isStale(S.active)) closePause(); S.active.finishing = false; prepare(); saveDraft(); render({ top: true }); },
@@ -854,7 +859,7 @@
       const form = $app.querySelector('[data-act="log"]');
       if (form) form.scrollIntoView({ block: 'center' });
     },
-    'cancel-edit': () => { prepare(); render(); },
+    'cancel-edit': () => { if (S.backTo !== null) return goTo(S.backTo); prepare(); render(); },
     'del-set': () => { const it = S.active.items[S.active.idx]; it.sets.splice(S.editSet, 1); if (!it.sets.some(x => x.stages)) it.techDone = false; prepare(); saveDraft(); render(); },
     'extra-set': () => { const it = S.active.items[S.active.idx]; it.planned = Math.min(6, it.planned + 1); prepare(); saveDraft(); render(); },
     skip,
@@ -876,11 +881,12 @@
       let last = null;
       S.active.items.forEach((it, x) => it.sets.forEach((set, i) => { if (!last || (set.at || 0) > last.at) last = { x, i, at: set.at || 0 }; }));
       closeRest();
+      S.backTo = last && last.x !== S.active.idx ? S.active.idx : null;
       if (last) actions['edit-set']({ dataset: { x: last.x, i: last.i } });
     },
     'rest-sound': el => {
       try { localStorage.setItem('anilha.sound', soundOn() ? 'off' : 'on'); } catch (e) { /* sem armazenamento */ }
-      unlockSound(); el.innerHTML = speaker(); el.setAttribute('aria-pressed', soundOn()); if (soundOn()) beep();
+      unlockSound(); el.innerHTML = speaker(); el.setAttribute('aria-pressed', soundOn()); if (soundOn() && audio) audio.resume().then(beep, () => {});
     },
 
     sets: el => {
@@ -952,6 +958,7 @@
   };
 
   document.addEventListener('click', ev => {
+    if (S.inWorkout) unlockSound();
     const link = ev.target.closest('.tabs a');
     if (link) { ev.preventDefault(); return go(link.getAttribute('href').slice(1)); }
     const el = ev.target.closest('[data-act]');
@@ -963,7 +970,6 @@
     if (act === 'layer-close') return closeLayer();
     if ($sheet.contains(el)) { if (sheetHandler) sheetHandler(act, el); return; }
     seeing(el);
-    if (act === 'log' || act === 'stage') unlockSound();
     if (actions[act]) actions[act](el);
   });
 

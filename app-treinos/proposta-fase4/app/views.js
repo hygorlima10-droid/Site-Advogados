@@ -266,52 +266,62 @@
   const actionsGrid = it => `<div class="grid2">${btn('swap-now', 'Trocar exercício', '', it.sets.length ? 'disabled' : '')}${btn('skip', 'Pular exercício', '')}${btn('tip', 'Como fazer', '')}${btn('pain', 'Senti dor', 'danger')}</div>`;
   const warmup = a => !a.items.some(x => x.sets.length) ? '<p class="warm"><b>Aqueça:</b> 5 min de caminhada ou bicicleta e uma série bem leve do primeiro exercício.</p>' : '';
 
-  function focusView(S) {
+  function exerciseView(S) {
     const a = S.active, it = a.items[a.idx], ex = X.BY_ID[it.ex];
-    return `<nav class="progress" aria-label="Exercícios">${a.items.map((x, i) => `<button type="button" data-act="goto" data-i="${i}" class="${i === a.idx ? 'current' : x.sets.length >= x.planned || x.skipped ? 'done' : ''}" aria-label="Ir para ${esc(X.BY_ID[x.ex].name)}" ${i === a.idx ? 'aria-current="step"' : ''}><i></i></button>`).join('')}</nav>
-      ${warmup(a)}
+    return `<div class="exercise stack">${warmup(a)}
       <div><h1>${esc(ex.name)}</h1>
         <p class="muted">Exercício ${a.idx + 1} de ${a.items.length}. ${X.MUSCLES[ex.m]} · ${X.EQUIP[ex.eq]}. ${range(it)}, ${rirLabel(it.rir)} de sobra.</p>${tagsFor(a, it)}</div>
       <div class="active-card stack">
         ${it.sets.length ? `<div>${it.sets.map((s, i) => `<button type="button" class="done-set" data-act="edit-set" data-x="${a.idx}" data-i="${i}" data-k="set${a.idx}-${i}" aria-label="Corrigir série ${i + 1}"><span>Série ${i + 1}</span><span>${doneLabel(ex, s)}</span></button>`).join('')}</div>` : ''}
         ${tip(S)}${entry(S)}</div>
       ${history(S)}
-      ${actionsGrid(it)}`;
+      ${actionsGrid(it)}</div>`;
   }
 
-  // Acompanhamento do treino inteiro: todos os exercícios, com o atual aberto para registrar.
-  function allView(S) {
-    const a = S.active;
-    return `${warmup(a)}${a.items.map((it, i) => {
-      const ex = X.BY_ID[it.ex], cur = i === a.idx, done = it.sets.length >= it.planned;
-      const status = it.skipped && !done ? (it.replaced ? 'Trocado' : 'Pulado') : done ? 'Feito' : it.sets.length + ' de ' + it.planned;
-      // No exercício atual só entram as séries feitas: o formulário já diz qual é a de agora.
-      const rows = Array.from({ length: cur ? it.sets.length : Math.max(it.planned, it.sets.length) }, (_, k) => {
-        const s = it.sets[k];
-        if (s) return `<li><button type="button" class="set-row done" data-act="edit-set" data-x="${i}" data-i="${k}" data-k="set${i}-${k}" aria-label="Corrigir série ${k + 1} de ${esc(ex.name)}"><b>${k + 1}</b><span>${doneLabel(ex, s)}</span></button></li>`;
-        return `<li><div class="set-row"><b>${k + 1}</b><span class="muted">${it.skipped ? 'não feita' : 'a fazer'}</span></div></li>`;
-      }).join('');
-      return `<section class="ex-card ${cur ? 'active-card current' : 'panel'} ${done ? 'finished' : ''}">
-        <button type="button" class="ex-title" data-act="goto" data-i="${i}" data-k="ex${i}" aria-expanded="${cur}"><span><b>${esc(ex.name)}</b><span class="muted">${it.planned} séries, ${range(it)}</span></span><span class="tag ${done ? 'ok' : ''}">${status}</span></button>
-        <ol class="sets">${rows}</ol>
-        ${cur ? `<div class="stack">${tagsFor(a, it)}${tip(S)}${entry(S)}${history(S)}${actionsGrid(it)}</div>` : ''}</section>`;
-    }).join('')}
-    ${btn('finish', 'Encerrar treino', 'block big-btn', 'data-k="finish-end"')}`;
+  const isDone = it => it.sets.length >= it.planned;
+  const statusOf = it => isDone(it) ? 'Feito' : it.skipped ? (it.replaced ? 'Trocado' : 'Pulado') : it.sets.length + ' de ' + it.planned;
+  // Onde estou no treino: um traço por exercício, preenchido pelas séries feitas. Só mostra; quem navega é a lista.
+  const trail = a => `<div class="progress" role="img" aria-label="Exercício ${a.idx + 1} de ${a.items.length}">${a.items.map((x, i) => `<i class="${i === a.idx ? 'current' : ''}${x.skipped && !isDone(x) ? ' skipped' : ''}"><s style="transform:scaleX(${Math.min(1, x.sets.length / x.planned)})"></s></i>`).join('')}</div>`;
+  const LIST_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>';
+
+  // O treino inteiro, só quando a pessoa pede.
+  function workoutList(S) {
+    const a = S.active, p = E.progressOf(a), kg = liftedKg(a);
+    const row = (it, i) => {
+      const ex = X.BY_ID[it.ex], cur = i === a.idx;
+      const how = !it.ss && it.method ? E.METHOD_NAMES[it.method] : !it.ss && it.pyramid ? 'Pirâmide' : '';
+      return `<li><button type="button" data-act="pick" data-i="${i}" class="${cur ? 'current' : ''}" ${cur ? 'aria-current="step"' : ''}>
+        <span class="n">${i + 1}</span>
+        <span class="what"><b>${esc(ex.name)}</b><span class="muted">${it.planned} séries, ${range(it)}${how ? ' · ' + how : ''}</span>${it.sets.length ? `<span class="muted">${it.sets.map(s => loadText(s.w) + s.r + (ex.timed ? ' s' : '')).join(' · ')}</span>` : ''}</span>
+        <span class="tag ${isDone(it) ? 'ok' : ''}">${statusOf(it)}</span></button></li>`;
+    };
+    // Conjugados ficam juntos, com o nome do método uma vez só.
+    let rows = '', open = null;
+    a.items.forEach((it, i) => {
+      const ss = it.ss || null;
+      if (ss !== open) {
+        if (open) rows += '</ol></li>';
+        if (ss) rows += `<li class="group"><span class="muted">${E.METHOD_NAMES[E.groupType(ss)]}: um depois do outro</span><ol class="wk-list">`;
+        open = ss;
+      }
+      rows += row(it, i);
+    });
+    if (open) rows += '</ol></li>';
+    return `<p class="muted">${p.done} de ${p.planned} séries${kg ? ' · ' + nf.format(kg) + ' kg movidos' : ''}</p>
+      <ol class="wk-list">${rows}</ol>
+      ${btn('pick-finish', 'Encerrar treino', 'block')}`;
   }
 
   function workout(S) {
     const a = S.active;
     if (a.finishing) return finish(S);
-    const p = E.progressOf(a), sets = a.items.reduce((t, i) => t + i.sets.length, 0), view = a.view === 'focus' ? 'focus' : 'all';
     return `<header class="wk-head">
         <div class="wk-top">${btn('leave', 'Sair', 'small quiet', 'aria-label="Sair sem encerrar o treino"')}
-          <div class="wk-time"><span class="muted">Treino ${esc(a.workoutId)}${a.deload ? ', semana leve' : a.week ? ', semana ' + a.week : ''}</span><b data-elapsed role="timer" aria-label="Tempo de treino">${clock(E.elapsedMs(a))}</b></div>
+          <div class="wk-time"><span class="wk-label muted"><span class="w">Treino ${esc(a.workoutId)}${a.deload ? ', semana leve' : a.week ? ', semana ' + a.week : ''}</span><span class="x" aria-hidden="true">${esc(X.BY_ID[a.items[a.idx].ex].name)}</span></span><b data-elapsed role="timer" aria-label="Tempo de treino">${clock(E.elapsedMs(a))}</b></div>
           ${btn('finish', 'Encerrar', 'small')}</div>
-        <div class="wk-bar" aria-hidden="true"><span style="transform:scaleX(${p.planned ? p.done / p.planned : 0})"></span></div>
-        <div class="row between muted"><span>${p.done} de ${p.planned} séries</span><span>${sets ? nf.format(liftedKg(a)) + ' kg movidos' : ''}</span></div>
+        <div class="wk-nav">${trail(a)}${btn('list', LIST_ICON + 'Lista', 'small', 'data-k="wk-list" aria-haspopup="dialog" aria-label="Ver a lista do treino"')}</div>
       </header>
-      <div class="segmented" role="group" aria-label="Visão do treino">${[['all', 'Treino todo'], ['focus', 'Foco']].map(([k, l]) => btn('view', l, view === k ? 'on' : '', `data-f="${k}" aria-pressed="${view === k}"`)).join('')}</div>
-      ${view === 'focus' ? focusView(S) : allView(S)}
+      ${exerciseView(S)}
       <div id="timer-slot"></div>`;
   }
 
@@ -527,5 +537,5 @@
   };
   const tabs = current => `<nav class="tabs" aria-label="Principal"><div>${[['hoje', 'Hoje'], ['fichas', 'Ficha'], ['evolucao', 'Evolução'], ['medalhas', 'Medalhas'], ['voce', 'Você']].map(([k, v]) => `<a href="#${k}" ${current === k ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>${v}</a>`).join('')}</div></nav>`;
 
-  root.Views = { liftedKg, medals, medalDetail, celebration, esc, nf, fmtDate, rest, btn, choice, barbell, onboarding, preview, today, workout, plans, progress, you, tabs, doneLabel, range, QUESTIONS, screeningDone, clock, stale };
+  root.Views = { workoutList, liftedKg, medals, medalDetail, celebration, esc, nf, fmtDate, rest, btn, choice, barbell, onboarding, preview, today, workout, plans, progress, you, tabs, doneLabel, range, QUESTIONS, screeningDone, clock, stale };
 })(window);

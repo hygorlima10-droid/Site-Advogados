@@ -86,6 +86,7 @@
   function celebrate(el) {
     const coin = $('.c3d', el);
     root.Art.wake();
+    root.Art.prepare(); // o relevo leva um instante: antes da animação, não no meio dela
     if (reduced() || !el.animate) return spinner(coin);
     const running = [];
     const run = (target, frames, opts) => running.push(anim(target, frames, { fill: 'both', ...opts }));
@@ -107,7 +108,7 @@
       if (navigator.vibrate) navigator.vibrate(30);
     };
     const timer = setTimeout(impact, IMPACT);
-    el.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; clearTimeout(timer); hit = true; running.forEach(a => { try { a.finish(); } catch (err) { /* já terminou */ } }); }, { once: true });
+    el.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; clearTimeout(timer); hit = true; running.forEach(a => { try { if (a.playState !== 'idle') a.finish(); } catch (err) { /* já terminou */ } }); }, { once: true });
     const drag = spinner(coin);
     return { stop() { clearTimeout(timer); drag.stop(); } };
   }

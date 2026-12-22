@@ -136,13 +136,14 @@
   const coin = (id, { locked = false, detail = false } = {}) => detail ? coin3d(id, '', true) : pic(id, locked);
   // Medalha viva. .c-spin guarda só o ângulo (CSS ou animação); o canvas acompanha.
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const coin3d = (id, date, locked) => `<div class="c3d" data-id="${id}" data-date="${esc(date || '')}"${locked ? ' data-locked="1"' : ''}><div class="c-floor"></div><div class="c-fall"><div class="c-spin"></div><canvas class="c-gl" aria-hidden="true"></canvas></div></div>`;
+  const coin3d = (id, date, locked) => `<div class="c3d" data-id="${id}" data-date="${esc(date || '')}"${locked ? ' data-locked="1"' : ''}><div class="c-floor"></div><div class="c-fall"><div class="c-spin"></div><img class="c-wait" src="${MED}${locked ? 'b' : 'g'}-${id}.webp" alt=""><canvas class="c-gl" aria-hidden="true"></canvas></div></div>`;
 
   // Sem WebGL2: as mesmas imagens, girando como cartão de duas faces.
   function flat(c) {
     const m = BY_ID[c.id];
     c.spin.innerHTML = `<div class="c-face front">${pic(c.id, c.locked)}</div><div class="c-face backside ${c.locked ? 'iron' : m.metal}"><b>${m.name}</b><small>${esc(c.date || 'ainda por conquistar')}</small></div>`;
     c.canvas.remove(); c.canvas = null;
+    const wait = c.el.querySelector('.c-wait'); if (wait) wait.remove();
   }
   const live = new Set(); let raf = 0, awake = 0;
   function scan() {
@@ -150,9 +151,16 @@
     document.querySelectorAll('.c3d:not([data-on])').forEach(el => {
       el.dataset.on = '1'; fresh = true;
       const c = { el, id: el.dataset.id, date: el.dataset.date, locked: !!el.dataset.locked, spin: el.querySelector('.c-spin'), canvas: el.querySelector('.c-gl'), floor: el.querySelector('.c-floor'), key: '', still: 0, last: 0, slow: 16, sharp: false, q: 3 };
-      live.add(c); render(c, performance.now());
+      live.add(c); seen.observe(el); render(c, performance.now());
     });
     if (fresh) wake();
+  }
+  const seen = new IntersectionObserver(() => wake(), { threshold: [0, .99] });
+  // Na tela de lado a lado: fora da moldura ou ainda entrando na horizontal, espera.
+  function waiting(el) {
+    if (el.closest('#layer')) return false;
+    const r = el.getBoundingClientRect();
+    return r.left < -2 || r.right > innerWidth + 2 || r.bottom <= 0 || r.top >= innerHeight;
   }
   function wake() { awake = performance.now() + 1500; if (!raf && live.size) raf = requestAnimationFrame(tick); }
   function tick(now) {
@@ -163,7 +171,7 @@
   /* Girando ou parada, o mesmo desenho e a mesma resolução. Só se o aparelho não sustentar (média acima de 42 ms por quadro,
      fora do modo de pouca energia, que trava em 33) a resolução do giro cede um pouco, nunca abaixo de 2x. */
   function render(c, now) {
-    if (!c.canvas || !c.el.clientWidth) return false;
+    if (!c.canvas || !c.el.clientWidth || (!c.drawn && waiting(c.el))) return false;
     const t = getComputedStyle(c.spin).transform, size = c.el.clientWidth, key = t + size, moving = key !== c.key;
     if (!moving && (c.sharp || now - c.still < 90)) return !c.sharp;
     const dpr = Math.min(3, devicePixelRatio || 1), k = moving ? Math.min(dpr, c.q) : dpr, px = Math.round(size * root.Medal3D.VIEW * k);
@@ -171,10 +179,11 @@
     if (moving && c.moved) { const dt = now - c.last; if (dt < 200) c.slow = c.slow * .9 + dt * .1; if (c.slow > 42 && c.q > 2) { c.q = Math.max(2, Math.min(dpr, c.q) - .35); c.slow = 16; } }
     const m = t === 'none' ? root.Medal3D.pose(0, 0) : root.Medal3D.fromCss(t);
     if (!root.Medal3D.draw(c.canvas, { id: c.id, date: c.date, locked: c.locked, full: true, m })) { if (!root.Medal3D.ok) flat(c); return !!c.canvas && moving; }
+    if (!c.drawn) { c.drawn = true; const wait = c.el.querySelector('.c-wait'); if (wait) wait.remove(); }
     c.floor.style.scale = (.25 + .75 * Math.hypot(m[0], m[2] * .2)).toFixed(3) + ' 1';
     c.last = now; c.moved = moving; c.sharp = k === dpr; c.key = key; if (moving) c.still = now;
     return true;
   }
 
-  root.Art = { defs, barbell, loadBar, coin, coin3d, emblem, wake, MEDALS, BY_ID, PLATES };
+  root.Art = { defs, prepare: scan, barbell, loadBar, coin, coin3d, emblem, wake, MEDALS, BY_ID, PLATES };
 })(window);
