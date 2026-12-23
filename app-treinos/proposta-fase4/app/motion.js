@@ -145,17 +145,36 @@
   }
   const loadBar = (svg, onlyLast) => root.Art.loadBar(svg, onlyLast);
 
-  // Série concluída: o número salta e um brilho verde passa pela linha.
+  const go = (el, frames, duration, more) => { if (reduced() || !el || !el.animate) return; el.animate(frames, { duration, easing: OUT, ...more }); };
+  // Série concluída: a linha desce do botão e assenta no registro.
   function setDone(row) {
-    if (reduced() || !row || !row.animate) return;
-    anim(row, [{ backgroundColor: 'rgba(123,224,168,.38)' }, { backgroundColor: 'rgba(123,224,168,0)' }], { duration: 900, easing: 'ease-out' });
-    const n = row.querySelector('b,span');
-    if (n) anim(n, [{ transform: 'scale(.5)' }, { transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 320 });
+    go(row, [{ opacity: 0, transform: 'translateY(-24px)' }, { opacity: 1, transform: 'none' }], 260);
+    go(row, [{ backgroundColor: 'rgba(123,224,168,.34)' }, { backgroundColor: 'rgba(123,224,168,0)' }], 800);
   }
-  function nextExercise(card) {
-    if (reduced() || !card || !card.animate) return;
-    anim(card, [{ opacity: .2, transform: 'translateX(40px)' }, { opacity: 1, transform: 'none' }], { duration: 320 });
+  // Traços do topo: enchem a partir do valor anterior; o exercício que fecha dá um pulso.
+  function dashes(list, before) {
+    list.forEach((s, i) => {
+      const now = Number(s.dataset.p), was = before[i];
+      if (before.length !== list.length || now === was) return;
+      go(s, [{ transform: `scaleX(${was})` }, { transform: `scaleX(${now})` }], 300);
+      if (now === 1) go(s.parentNode, [{ transform: 'scaleY(1)' }, { transform: 'scaleY(1.8)' }, { transform: 'scaleY(1)' }], 280, { delay: 220 });
+    });
   }
+  function nextExercise(card, dir = 1) { go(card, [{ opacity: 0, transform: `translateX(${28 * dir}px)` }, { opacity: 1, transform: 'none' }], 280); }
+  // − e +: o número acompanha o sentido do toque.
+  function nudge(field, dir) {
+    if (field.getAnimations) field.getAnimations().forEach(a => a.cancel());
+    go(field, [{ opacity: .5, transform: `translateY(${dir > 0 ? 6 : -6}px)` }, { opacity: 1, transform: 'none' }], 120);
+  }
+  // O app mudou a carga: o aviso aparece e o número chama o olhar.
+  function loadChanged(box) {
+    if (!box) return;
+    go($('.active-card .note.ok', box), [{ opacity: 0 }, { opacity: 1 }], 200);
+    go($('input[name="w"]', box), [{ transform: 'scale(.9)' }, { transform: 'scale(1)' }], 200);
+  }
+  const stagger = list => list.forEach((el, i) => go(el, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], 160, { delay: 120 + i * 30, fill: 'backwards' }));
+  const tap = el => go(el, [{ transform: 'scale(.94)' }, { transform: 'scale(1)' }], 160);
+  const rise = sheet => go(sheet, [{ transform: 'translateY(100%)' }, { transform: 'none' }], 320, { easing: 'cubic-bezier(.32,.72,0,1)' });
 
-  root.Motion = { reduced, introCoin, detail, celebrate, enter, countUp, setDone, nextExercise };
+  root.Motion = { reduced, introCoin, detail, celebrate, enter, countUp, setDone, nextExercise, dashes, nudge, loadChanged, stagger, tap, rise };
 })(window);
