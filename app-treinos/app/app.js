@@ -39,7 +39,7 @@
   // A entrada toca uma vez por aba, e nunca escondida atrás de uma comemoração.
   function welcome(tab) {
     if (!paged() || visited.has(tab) || $layer.firstChild) return;
-    if (S.medals && E.MEDAL_IDS.some(id => S.medals.earned[id] && !S.medals.seen[id])) return;
+    if ((S.medals && E.MEDAL_IDS.some(id => S.medals.earned[id] && !S.medals.seen[id])) || window.Cardio.unseen().length) return;
     visited.add(tab);
     window.Motion.enter(pageOf(tab));
   }
@@ -56,7 +56,7 @@
     window.scrollTo(0, 0);
     $app.innerHTML = `<main id="main" class="pager">${TABS.map(t => `<section class="tabpage" data-tab="${t}"></section>`).join('')}</main>${V.tabs(S.tab)}`;
     pager = $app.querySelector('.pager');
-    TABS.forEach(paint);
+    paint(S.tab); later(900);
     pager.scrollLeft = TABS.indexOf(S.tab) * pager.clientWidth;
     pager.addEventListener('scroll', () => {
       const at = pager.scrollLeft / pager.clientWidth;
@@ -68,13 +68,21 @@
       clearTimeout(settle);
       settle = setTimeout(setInert, 140);
     }, { passive: true });
-    ['pointerdown', 'touchstart', 'wheel'].forEach(t => pager.addEventListener(t, () => { tapped = null; }, { passive: true }));
+    ['pointerdown', 'touchstart', 'wheel'].forEach(t => pager.addEventListener(t, () => { tapped = null; paintOthers(); }, { passive: true }));
     setInert(); markTab(); setHash(); welcome(S.tab);
   }
+  let pending = false;
+  function paintOthers() {
+    if (!pending || !paged()) return;
+    pending = false; clearTimeout(others);
+    TABS.forEach(t => { if (t !== S.tab) paint(t); });
+  }
+  function later(ms) { pending = true; clearTimeout(others); others = setTimeout(paintOthers, ms); }
   function go(tab) {
     if (!paged()) { S.tab = tab; setHash(); return render({ top: true }); }
     const smooth = window.Motion.reduced() ? 'auto' : 'smooth';
     if (tab === S.tab) return pageOf(tab).scrollTo({ top: 0, behavior: smooth });
+    paintOthers();
     TABS.forEach(t => { pageOf(t).inert = false; });
     tapped = TABS.indexOf(tab);
     arrive(tab);
@@ -117,9 +125,8 @@
         if (tapped === null && Math.round(pager.scrollLeft / pager.clientWidth) !== TABS.indexOf(S.tab)) {
           pager.scrollLeft = TABS.indexOf(S.tab) * pager.clientWidth; setInert(); markTab();
         }
-        // As outras abas são refeitas logo depois, para o deslize mostrar dados atuais.
-        clearTimeout(others);
-        others = setTimeout(() => { if (paged()) TABS.forEach(t => { if (t !== S.tab) paint(t); }); }, 60);
+        // As outras abas ficam para depois (ou para o primeiro toque); mudança só visual não as afeta.
+        if (!opts.only) later(1200);
       }
       scope = pageOf(S.tab);
       if (opts.top) scope.scrollTop = 0;
@@ -159,14 +166,46 @@
   }
   let holding = false, spin = null, returnTo = null;
   function maybeCelebrate() {
-    if (holding || !S.medals || !paged() || $sheet.firstChild || $layer.firstChild) return;
-    const ids = E.MEDAL_RANK.filter(id => S.medals.earned[id] && !S.medals.seen[id]);
+    if (holding || window.Cardio.isOpen() || !paged() || $sheet.firstChild || $layer.firstChild) return;
+    const train = S.medals ? E.MEDAL_RANK.filter(id => S.medals.earned[id] && !S.medals.seen[id]) : [];
+    const cardio = window.Cardio.unseen();
+    const ids = cardio.concat(train); // a de musculação, quando há, fica em destaque
     if (!ids.length) return;
-    ids.forEach(id => { S.medals.seen[id] = true; });
-    Store.rememberSeen(S.medals.seen);
-    syncMedals();
+    if (train.length) {
+      train.forEach(id => { S.medals.seen[id] = true; });
+      Store.rememberSeen(S.medals.seen);
+      syncMedals();
+    }
+    if (cardio.length) window.Cardio.markSeen(cardio);
     const el = openLayer(V.celebration(S, ids));
     spin = window.Motion.celebrate(el);
+  }
+  // Troca de lugar com View Transitions; sem suporte ou com movimento reduzido, a troca é imediata.
+  let moving = null, swapping = false; // swapping: a troca foi pedida e a tela nova ainda não entrou
+  function swap(kind, change, after) {
+    const done = () => { if (after) after(); };
+    if (!document.startViewTransition || window.Motion.reduced() || document.hidden) { change(); return done(); }
+    if (moving) moving.skipTransition();
+    document.documentElement.dataset.vt = kind;
+    swapping = true;
+    const t = moving = document.startViewTransition(() => { swapping = false; return change(); });
+    const end = () => { if (moving === t) { moving = null; delete document.documentElement.dataset.vt; } done(); };
+    t.finished.then(end, end); t.ready.catch(() => {});
+    return t;
+  }
+  const MOVES = { start: 'forward', resume: 'forward', 'stale-continue': 'forward', leave: 'back', 'onb-start': 'forward', 'onb-next': 'forward', 'onb-back': 'back', 'plan-accept': 'forward', 'plan-adjust': 'back' };
+  let medalFrom = null;
+  const named = (el, on) => { if (el) el.style.viewTransitionName = on ? 'medal' : ''; };
+  function openMedal(el) {
+    const from = el.querySelector('.c3d, .coin');
+    let layer = null, target = null;
+    const open = () => { named(from, false); layer = openLayer(V.medalDetail(S, el.dataset.id)); target = layer.querySelector('.drag, .flat'); };
+    medalFrom = from;
+    if (!document.startViewTransition || window.Motion.reduced()) { open(); spin = window.Motion.detail(layer); return; }
+    named(from, true);
+    let ready;
+    const turned = new Promise(ok => { ready = ok; });
+    swap('medal', () => { open(); named(target, true); spin = window.Motion.detail(layer, turned); }, () => { named(target, false); ready(); });
   }
   function openLayer(html) {
     returnTo = document.activeElement;
@@ -179,13 +218,27 @@
   }
   function closeLayer() {
     const el = $layer.firstElementChild;
-    if (!el) return;
+    if (!el || el.dataset.closing) return;
+    el.dataset.closing = '1';
     if (spin) spin.stop();
     spin = null;
-    $layer.innerHTML = '';
-    $app.inert = false;
-    if (returnTo && document.contains(returnTo)) returnTo.focus({ preventScroll: true });
-    welcome(S.tab);
+    const clear = () => {
+      if ($layer.firstElementChild !== el) return;
+      $layer.innerHTML = '';
+      $app.inert = false;
+      if (returnTo && document.contains(returnTo)) returnTo.focus({ preventScroll: true });
+      welcome(S.tab);
+    };
+    const back = medalFrom && medalFrom.isConnected ? medalFrom : null, target = el.querySelector('.drag, .flat');
+    medalFrom = null;
+    if (window.Motion.reduced() || !el.animate) return clear();
+    if (back && target && document.startViewTransition) {
+      named(target, true);
+      return swap('medal', () => { named(target, false); named(back, true); clear(); }, () => named(back, false));
+    }
+    el.style.pointerEvents = 'none';
+    el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' });
+    setTimeout(clear, 200);
   }
 
   // ---------- avisos e folhas ----------
@@ -231,6 +284,8 @@
   function recordScreening(status) {
     const screening = { status, date: E.today() };
     const base = S.profile || Object.assign(blankProfile(), S.onb ? S.onb.profile : {});
+    // A triagem muda o teto da meta de cardio: o que já passou fica como foi.
+    if (base.screening && base.screening.status !== status) window.Cardio.keepGoal();
     S.profile = E.cleanProfile(Object.assign({}, base, { screening }));
     persistProfile();
     return screening;
@@ -286,7 +341,7 @@
       id: uid('s'), planId: S.plan.id, workoutId: w.id, workoutName: w.name, date: E.today(), startedAt: Date.now(), deload,
       week: E.cycleInfo(S.plan, S.sessions).week, level: S.plan.level, swapped: [],
       items: today.map(i => Object.assign(i, { planned: i.sets, sets: [], pain: false, skipped: false })),
-      idx: 0, restEndsAt: 0, restTotal: 0, finishing: false, feel: 'certo', badDay: false, cardioMin: S.plan.cardio,
+      idx: 0, restEndsAt: 0, restTotal: 0, finishing: false, feel: 'certo', badDay: false, cardioMin: 0, cardioSet: false,
       view: 'all', minimized: false, pauses: []
     };
     S.inWorkout = true; S.pick = null;
@@ -367,8 +422,8 @@
     const end = () => { a.finishing = true; a.restEndsAt = 0; saveDraft(); render({ top: true }); };
     if (any && p.done >= p.planned) return end();
     openSheet(any ? 'Encerrar antes do fim?' : 'Encerrar treino', `
-      <p>${any ? 'Você fez ' + p.done + ' de ' + p.planned + ' séries (' + p.pct + '%). O que foi registrado pode ser salvo como treino incompleto.' : 'Nenhuma série registrada ainda.'}</p>
-      ${any ? btn('end-partial', 'Salvar como incompleto', 'primary block') : ''}${btn('end-keep', 'Continuar treinando', any ? 'block' : 'primary block')}${btn('end-drop', 'Descartar treino', 'danger block')}`, act => {
+      <p>${any ? 'Você fez ' + p.done + ' de ' + p.planned + ' séries. Na próxima tela você salva o treino.' : 'Nenhuma série registrada ainda.'}</p>
+      ${any ? btn('end-partial', 'Encerrar treino', 'primary block') : ''}${btn('end-keep', 'Continuar treinando', any ? 'block' : 'primary block')}${btn('end-drop', 'Descartar treino', 'danger block')}`, act => {
       closeSheet();
       if (act === 'end-partial') end();
       if (act === 'end-drop') actions.discard();
@@ -441,12 +496,16 @@
       const a = S.active;
       if (!a || a.finishing || !S.inWorkout || S.editSet !== null || $sheet.firstChild || $layer.firstChild || $rest.querySelector('.rest-full:not(.leaving)')) return;
       const list = a.items.map((it, i) => due(it) ? i : -1).filter(i => i >= 0);
-      if (list.length) openEffort(list);
+      if (!list.length) return;
+      // O exercício da tela está fechado e entra na pergunta: depois da resposta, vem o próximo.
+      const here = a.items[a.idx], nx = nextPending(a.idx);
+      openEffort(list, { then: list.includes(a.idx) && here.sets.length >= here.planned && nx >= 0 ? () => goTo(nx) : null, now: true });
     }, 450); // a série registrada aparece antes da pergunta
   }
-  function openEffort(list, { again = false, then = null } = {}) {
+  function openEffort(list, { again = false, then = null, now = false } = {}) {
     const a = S.active, left = new Set(list);
-    openSheet('Como foi?', V.effortAsk(S, list), (act, el) => {
+    const reps = list.every(i => !X.BY_ID[a.items[i].ex].timed);
+    openSheet(reps ? 'Quantas repetições a mais daria para fazer?' : 'Como foi?', V.effortAsk(S, list), (act, el) => {
       if (act !== 'effort-pick') return;
       const i = Number(el.dataset.i), v = Number(el.dataset.v), it = a.items[i];
       it.sets.forEach(s => { if (again || s.rir === null) s.rir = v; }); // o que já foi registrado fica
@@ -466,7 +525,9 @@
     sheetClosed = () => { // fechar sem responder também conta: não insiste
       list.forEach(i => { a.items[i].asked = true; });
       saveDraft();
-      if (then) setTimeout(() => { if (S.active === a && S.inWorkout && !a.finishing && !$sheet.firstChild) then(); }, 230);
+      if (!then) return;
+      if (now) return then(); // o próximo exercício já entra atrás da pergunta que desce
+      setTimeout(() => { if (S.active === a && S.inWorkout && !a.finishing && !$sheet.firstChild) then(); }, 230);
     };
     window.Motion.stagger($sheet.querySelectorAll('.chip'));
     drawTimer();
@@ -487,8 +548,9 @@
     if (mates.length) return goTo(at(mates.slice().sort((x, y) => x.sets.length - y.sets.length || at(x) - at(y))[0]));
     if (it.sets.length >= it.planned) {
       const nx = nextPending(a.idx);
-      if (nx >= 0) { toast(ex.name + ' concluído.'); return goTo(nx); }
-      a.restEndsAt = 0;
+      // Com pergunta a fazer, o exercício concluído fica na tela; o próximo entra depois da resposta.
+      if (nx >= 0 && !due(it)) return goTo(nx);
+      if (nx < 0) a.restEndsAt = 0;
     }
     prepare(); saveDraft(); render(); clearRest();
   }
@@ -562,7 +624,7 @@
       durationMin: E.durationMin(a), partial: p.done < p.planned,
       feel: a.feel, badDay: a.badDay, deload: a.deload, goalDays: S.plan.days,
       // 5. conta o treino inteiro, inclusive o que não foi feito
-      plannedTotal: p.planned, cardioMin: Number(a.cardioMin) || 0, swapped: a.swapped || [],
+      plannedTotal: p.planned, cardioMin: a.cardioSet ? Number(a.cardioMin) || 0 : 0, swapped: a.swapped || [],
       items: a.items.filter(i => i.sets.length || i.pain || i.skipped)
     });
     const before = E.weekStats(S.sessions, S.plan.days), oldBest = E.records(S.sessions);
@@ -573,11 +635,13 @@
     holding = true; // a comemoração espera o treino ser gravado
     render({ top: true });
     const numbers = [[session.durationMin, 'minutos'], [a.items.reduce((t, i) => t + i.sets.length, 0), 'séries'], [V.liftedKg(a), 'kg movidos']].filter(n => n[0] > 0);
+    const loadOf = r => (r.w ? V.nf.format(r.w) + ' kg × ' : '') + r.r;
     const lines = `<div class="big3">${numbers.map(([v, l]) => `<div><b class="big">${V.nf.format(v)}</b><span class="muted">${l}</span></div>`).join('')}</div>
-      ${session.partial ? '<p>Salvo como incompleto (' + p.pct + '% das séries).</p>' : ''}${S.mode === 'offline' ? '<div class="note">Salvo neste aparelho. Vai para a sua conta quando o app abrir com conexão.</div>' : ''}${after.plates > before.plates ? V.barbell(after.plates) + '<div class="note ok"><b>Semana cumprida.</b> ' + (after.plates % 6 === 0 ? 'Barra completa, com seis anilhas.' : after.plates > 6 && after.plates % 6 === 1 ? 'Você começou uma barra nova; as anteriores continuam contadas.' : 'Uma anilha nova entrou na sua barra.') + '</div>' : `<p>${after.done} de ${after.goal} treinos nesta semana.</p>`}
-      ${prs.length ? `<div class="panel"><h3>Recordes de hoje</h3><ul class="list">${prs.map(id => `<li>${esc(X.BY_ID[id].name)}: ${best[id].w ? V.nf.format(best[id].w) + ' kg × ' : ''}${best[id].r}</li>`).join('')}</ul></div>` : ''}
-      ${session.cardioMin ? '' : S.plan.cardio ? '<p class="muted">Se ainda der, o cardio conta a favor.</p>' : ''}`;
-    openSheet('Treino salvo', lines);
+      ${session.partial ? '<p>Treino incompleto: ' + p.done + ' de ' + p.planned + ' séries.</p>' : ''}${S.mode === 'offline' ? '<div class="note">Salvo neste aparelho. Vai para a sua conta quando o app abrir com conexão.</div>' : ''}${after.plates > before.plates ? V.barbell(after.plates) + '<div class="note ok"><b>Semana cumprida.</b> ' + (after.plates % 6 === 0 ? 'Barra completa, com seis anilhas.' : after.plates > 6 && after.plates % 6 === 1 ? 'Você começou uma barra nova; as anteriores continuam contadas.' : 'Uma anilha nova entrou na sua barra.') + '</div>' : `<p>${after.done} de ${after.goal} treinos nesta semana.</p>`}
+      ${prs.length ? `<div class="panel"><h3>Recordes de hoje</h3><ul class="list">${prs.map(id => `<li><b>${esc(X.BY_ID[id].name)}</b><br>${loadOf(best[id])}<span class="muted">, antes ${loadOf(oldBest[id])}</span></li>`).join('')}</ul></div>` : ''}
+      ${window.Cardio.invite(S)}
+      ${btn('sheet-close', 'Concluir', 'primary block big-btn')}`;
+    openSheet('Treino ' + session.workoutId + (session.partial ? ' salvo' : ' concluído'), lines, act => { if (act === 'c-start') window.Cardio.begin($sheet.querySelector('.cw')); });
     if (!window.Motion.reduced()) $sheet.querySelectorAll('.big3 .big').forEach(window.Motion.countUp);
     if (after.plates > before.plates) window.Art.loadBar($sheet.querySelector('.bar-svg'), true);
     const pending = Store.saveSession(session); // já deixa uma cópia neste aparelho
@@ -590,7 +654,7 @@
       return toast('Não foi possível gravar neste aparelho. Libere espaço ou faça um backup.', 'Backup', exportData, 0);
     }
     if (ok !== false && !S.active) Store.saveActive(null); // não apaga um treino começado enquanto salvava
-    if (ok !== false) await syncMedals();
+    if (ok !== false) { await syncMedals(); window.Cardio.award(S); }
     holding = false;
     maybeCelebrate();
   }
@@ -602,7 +666,7 @@
   const $rest = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'rest' }));
   const clockText = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
   const dial = cls => `<div class="dial ${cls}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><circle class="arc" cx="32" cy="32" r="28"/></svg><b data-t role="timer" aria-label="Descanso restante"></b></div>`;
-  const adjust = cls => btn('rest-adj', '−15', cls, 'data-d="-15" aria-label="Menos 15 segundos"') + btn('rest-adj', '+15', cls, 'data-d="15" aria-label="Mais 15 segundos"');
+  const adjust = cls => btn('rest-adj', '−15 s', cls, 'data-d="-15" aria-label="Menos 15 segundos"') + btn('rest-adj', '+15 s', cls, 'data-d="15" aria-label="Mais 15 segundos"');
 
   // Som: preferência deste aparelho. O áudio só toca se for liberado dentro de um toque.
   const soundOn = () => { try { return localStorage.getItem('anilha.sound') !== 'off'; } catch (e) { return true; } };
@@ -634,7 +698,7 @@
   // Tela cheia só em descanso de verdade: nunca nos 15 s do rest-pause nem com etapa de técnica para anotar.
   const fits = a => a.restTotal >= 30 && !a.restCompact && !E.pendingStage(a.items[a.idx], a.level);
   function wantsFull(a) {
-    return fits(a) && S.editSet === null && !$sheet.firstChild && !$layer.firstChild && Date.now() - (a.restEndsAt - a.restTotal * 1000) >= 700;
+    return fits(a) && S.editSet === null && !a.items.some(due) && !$sheet.firstChild && !$layer.firstChild && Date.now() - (a.restEndsAt - a.restTotal * 1000) >= 700;
   }
   function upNext(a) {
     const it = a.items[a.idx], ex = X.BY_ID[it.ex], group = it.ss ? a.items.filter(o => o.ss === it.ss) : [it];
@@ -748,6 +812,7 @@
   }, 250);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
+    if (S.ready) window.Cardio.refresh();
     if (S.inWorkout && checkStale()) return render({ top: true });
     if (timerShown) drawTimer();
     if (S.ready && !S.onb && !S.inWorkout && newDay()) render();
@@ -755,7 +820,8 @@
 
   // ---------- backup ----------
   async function exportData() {
-    const data = JSON.stringify({ app: 'anilha', v: 1, exportedAt: new Date().toISOString(), profile: S.profile, plan: S.plan, sessions: S.sessions, medals: S.medals || undefined }, null, 1);
+    const data = JSON.stringify({ app: 'anilha', v: 1, exportedAt: new Date().toISOString(), profile: S.profile, plan: S.plan, sessions: S.sessions, medals: S.medals || undefined, cardio: window.Cardio.backup() }, null, 1);
+    if (!window.Cardio.available) toast('O backup sai sem o cardio, que está indisponível agora.', null, null, 0);
     const dl = Store.downloads();
     if (dl) {
       try { await dl.save({ filename: 'anilha-backup-' + E.today() + '.json', data }); return; }
@@ -777,13 +843,15 @@
     const profile = E.cleanProfile(raw.profile), plan = E.cleanPlan(raw.plan);
     const sessions = (Array.isArray(raw.sessions) ? raw.sessions : []).map(E.cleanSession).filter(Boolean);
     if (!profile || !plan) return toast('O backup está incompleto.');
-    openSheet('Restaurar backup', `<p>O arquivo tem uma ficha e ${sessions.length} treinos. A ficha e as preferências atuais serão substituídas; os treinos serão somados aos que já existem.</p>${btn('import-yes', 'Restaurar', 'primary block')}`, async act => {
+    const cardios = raw.cardio && Array.isArray(raw.cardio.log) ? raw.cardio.log.filter(E.cleanCardioEntry).length : 0;
+    openSheet('Restaurar backup', `<p>O arquivo tem uma ficha e ${sessions.length} treinos${cardios ? ' e ' + cardios + (cardios === 1 ? ' registro' : ' registros') + ' de cardio' : ''}. A ficha e as preferências atuais serão substituídas; os treinos serão somados aos que já existem.</p>${btn('import-yes', 'Restaurar', 'primary block')}`, async act => {
       if (act !== 'import-yes') return;
       closeSheet();
       toast('Restaurando…', null, null, 0);
       await syncMedals(); // tenta de novo se as medalhas da conta não tinham sido lidas
       const skipped = !S.medals && raw.medals;
       profile.screening = E.strictestScreening(S.profile && S.profile.screening, profile.screening); // restaurar não desfaz um alerta
+      window.Cardio.keepGoal(); // antes de o perfil do arquivo entrar
       S.profile = profile; S.plan = plan; S.onb = null; S.preview = null;
       const ids = new Set(sessions.map(s => s.id));
       S.sessions = S.sessions.filter(s => !ids.has(s.id)).concat(sessions);
@@ -793,8 +861,10 @@
       ok = (await Store.saveProfile(profile)) !== false && ok;
       ok = (await Store.savePlan(plan)) !== false && ok;
       for (const s of sessions) ok = (await Store.saveSession(s)) !== false && ok;
-      if (ok) { await syncMedals(); render(); }
-      if (ok) toast(skipped ? 'Backup restaurado, menos as medalhas. Restaure de novo mais tarde.' : 'Backup restaurado.', null, null, skipped ? 0 : 5000); else saveError();
+      const cardioOk = await window.Cardio.restore(raw.cardio);
+      if (ok) { await syncMedals(); await window.Cardio.award(S); render(); }
+      const left = [skipped && 'as medalhas', !cardioOk && 'o cardio'].filter(Boolean).join(' e ');
+      if (ok) toast(left ? 'Backup restaurado, menos ' + left + '. Restaure de novo mais tarde.' : 'Backup restaurado.', null, null, left ? 0 : 5000); else saveError();
     });
   }
 
@@ -812,6 +882,8 @@
     },
     'onb-next': () => {
       const o = S.onb;
+      if (o.step === 'screening' && !V.screeningDone(o)) return;
+      if (o.step === 'clearance' && !o.cleared) return;
       if (o.step === 'screening') {
         const risk = V.QUESTIONS.some(q => o.answers[q[0]]);
         if (risk) { o.screened = null; recordScreening('blocked'); o.step = 'clearance'; }
@@ -822,7 +894,10 @@
       render({ top: true });
     },
     'plan-accept': () => {
+      window.Cardio.keepGoal(); // antes de trocar o objetivo
+      const asked = S.onb && S.onb.profile;
       S.profile = S.preview.profile; S.plan = S.preview.plan;
+      window.Cardio.accept(asked);
       S.preview = null; S.onb = null; S.pick = null; S.editW = null; S.dismissed.clear();
       persistProfile(); persistPlan();
       S.tab = 'hoje'; setHash(); render({ top: true });
@@ -830,7 +905,9 @@
     'plan-adjust': () => { S.preview = null; S.onb.step = 'goal'; render({ top: true }); },
     'new-plan': () => {
       if (S.active) return toast('Termine ou descarte o treino em andamento antes.');
+      if (window.Cardio.busy()) return toast('Encerre o cardio antes.');
       const o = newOnboarding('goal', S.profile);
+      window.Cardio.prefill(o.profile);
       o.screened = S.profile.screening; o.cleared = S.profile.screening.status === 'cleared';
       if (S.profile.screening.status === 'blocked' || E.clearanceExpired(S.profile)) return actions['redo-screening']();
       S.onb = o; render({ top: true });
@@ -846,7 +923,7 @@
     // O botão fica no mesmo lugar da tela, mesmo com a lista mudando de tamanho.
     'edit-w': el => {
       const i = Number(el.dataset.w), top = el.getBoundingClientRect().top;
-      S.editW = S.editW === i ? null : i; render();
+      S.editW = S.editW === i ? null : i; render({ only: true });
       const now = paged() && pageOf(S.tab).querySelector(`[data-k="edit-wdata-w=${i}"]`);
       if (now) pageOf(S.tab).scrollTop += now.getBoundingClientRect().top - top;
     },
@@ -856,7 +933,7 @@
     },
     stage: logStage,
     'stage-skip': () => { S.active.items[S.active.idx].techDone = true; advance(); maybeAsk(); },
-    point: el => { S.chartPoint = Number(el.dataset.i); render(); },
+    point: el => { S.chartPoint = Number(el.dataset.i); render({ only: true }); },
     'no-tech': el => {
       const items = S.plan.workouts[el.dataset.w].items, it = items[el.dataset.i], group = it.ss;
       if (['bi', 'tri'].includes(E.groupType(group))) items.forEach(o => { if (o.ss === group) o.ss = null; });
@@ -875,11 +952,13 @@
     },
     'redo-screening': () => {
       if (S.active) return toast('Termine ou descarte o treino em andamento antes.');
+      if (window.Cardio.busy()) return toast('Encerre o cardio antes.');
       S.onb = newOnboarding('screening', S.profile); render({ top: true });
     },
-    start: el => { if (!blockedNow()) startWorkout(Number(el.dataset.i)); },
-    pick: el => { S.pick = Number(el.dataset.i); render(); },
+    start: el => { if (window.Cardio.busy()) return toast('Encerre o cardio antes de começar o treino.'); if (!blockedNow()) startWorkout(Number(el.dataset.i)); },
+    pick: el => { S.pick = Number(el.dataset.i); render({ only: true }); },
     resume: () => {
+      if (window.Cardio.busy()) return toast('Encerre o cardio antes de continuar o treino.');
       if (blockedNow()) return;
       if (checkStale()) return render({ top: true });
       S.inWorkout = true; S.active.minimized = false; prepare(); saveDraft(); showCurrent();
@@ -990,16 +1069,17 @@
     dismiss: el => { S.dismissed.add(el.dataset.ex); S.plan.ack[el.dataset.ex] = E.today(); persistPlan(); render(); },
 
     'go-today': () => go('hoje'),
-    more: () => { S.historyCount += 20; render(); },
-    'all-records': () => { S.allRecords = true; render(); },
+    more: () => { S.historyCount += 20; render({ only: true }); },
+    'all-records': () => { S.allRecords = true; render({ only: true }); },
     exercise: el => {
       const ex = X.BY_ID[el.dataset.ex], h = E.exposures(ex.id, S.sessions).filter(x => x.sets.length).reverse().slice(0, 20);
-      openSheet(ex.name, `<ul class="list">${h.map(x => `<li><b>${V.fmtDate(x.date)}</b>${x.deload ? ' <span class="tag">semana leve</span>' : ''}${x.pain ? ' <span class="tag">dor</span>' : ''}<div class="muted">${x.sets.map(s => V.doneLabel(ex, s)).join('<br>')}</div></li>`).join('')}</ul>`);
+      const top = E.records(S.sessions)[ex.id], est = top ? E.e1rm(top.w, top.r) : null;
+      openSheet(ex.name, `${est ? `<p>Máximo estimado para 1 repetição: <b>${V.nf.format(est)} kg</b></p>` : ''}<ul class="list">${h.map(x => `<li><b>${V.fmtDate(x.date)}</b>${x.deload ? ' <span class="tag">semana leve</span>' : ''}${x.pain ? ' <span class="tag">dor</span>' : ''}<div class="muted">${V.effortLines(ex, x.sets)}</div></li>`).join('')}</ul>`);
     },
     session: el => {
       const s = S.sessions.find(x => x.id === el.dataset.id);
       if (!s) return;
-      openSheet('Treino ' + s.workoutId + ', ' + V.fmtDate(s.date), `<ul class="list">${s.items.map(i => `<li><b>${esc(X.BY_ID[i.ex].name)}</b>${i.pain ? ' <span class="tag">dor</span>' : ''}<div class="muted">${i.sets.map(x => V.doneLabel(X.BY_ID[i.ex], x)).join('<br>') || 'Sem séries'}</div></li>`).join('')}</ul>${s.cardioMin ? `<p>Cardio: ${s.cardioMin} min</p>` : ''}${btn('session-delete', 'Apagar este treino', 'danger block')}`, act => {
+      openSheet('Treino ' + s.workoutId + ', ' + V.fmtDate(s.date), `<ul class="list">${s.items.map(i => `<li><b>${esc(X.BY_ID[i.ex].name)}</b>${i.pain ? ' <span class="tag">dor</span>' : ''}<div class="muted">${i.sets.length ? V.effortLines(X.BY_ID[i.ex], i.sets) : 'Sem séries'}</div></li>`).join('')}</ul>${s.cardioMin ? `<p>Cardio: ${s.cardioMin} min</p>` : ''}${btn('session-delete', 'Apagar este treino', 'danger block')}`, act => {
         if (act !== 'session-delete') return;
         closeSheet();
         S.sessions = S.sessions.filter(x => x.id !== s.id); Store.deleteSession(s.id); render();
@@ -1007,7 +1087,7 @@
       });
     },
 
-    medal: el => { const el2 = openLayer(V.medalDetail(S, el.dataset.id)); spin = window.Motion.detail(el2); },
+    medal: openMedal,
     'layer-close': closeLayer,
 
     unavoid: el => { S.profile.avoid = S.profile.avoid.filter(i => i !== el.dataset.ex); persistProfile(); render(); },
@@ -1015,8 +1095,10 @@
     wipe: () => confirmSheet('Apagar tudo', 'Perfil, ficha e todo o histórico serão apagados. Não dá para desfazer. Se quiser guardar, faça um backup antes.', 'Apagar tudo', async () => {
       toast('Apagando…', null, null, 0);
       let ok = false;
+      window.Cardio.halt();
       try { ok = await Store.deleteAll(S.sessions); } catch (e) { ok = false; }
-      if (!ok) return saveError();
+      if (!ok) { window.Cardio.halt(false); return saveError(); }
+      window.Cardio.reset();
       Object.assign(S, { profile: null, plan: null, sessions: [], medals: E.cleanMedals(null), active: null, inWorkout: false, tab: 'hoje', onb: newOnboarding('welcome') });
       $toast.hidden = true; setHash(); render({ top: true });
     })
@@ -1035,7 +1117,9 @@
     if (act === 'layer-close') return closeLayer();
     if ($sheet.contains(el)) { if (sheetHandler) sheetHandler(act, el); return; }
     seeing(el);
-    if (actions[act]) actions[act](el);
+    if (!actions[act] || swapping) return;
+    if (MOVES[act] && !$sheet.firstChild) swap(MOVES[act], () => actions[act](el));
+    else actions[act](el);
   });
 
   function onField(el) {
@@ -1048,6 +1132,7 @@
       else if (name === 'spare' || name === 'priority') p[name] = checked ? p[name].concat(value) : p[name].filter(v => v !== value);
       else if (name === 'deficit' || name === 'superset' || name === 'methods') p[name] = checked;
       else if (['days', 'minutes', 'cardio'].includes(name)) p[name] = Number(value);
+      else if (name === 'cardioOn' || name === 'cardioNow') p[name] = value;
       else if (['goal1', 'goal2', 'exp', 'intensity', 'split', 'equip'].includes(name)) {
         p[name] = value;
         if (name === 'goal1' && (p.goal2 === value || value === 'manutencao')) p.goal2 = '';
@@ -1055,6 +1140,8 @@
       // Na triagem só o botão muda: redesenhar a tela a cada resposta pode engolir o toque seguinte.
       if (o.step === 'screening' || o.step === 'clearance') {
         $app.querySelector('[data-act="onb-next"]').disabled = o.step === 'screening' ? !V.screeningDone(o) : !o.cleared;
+        const left = $app.querySelector('[data-missing]');
+        if (left) left.textContent = V.missingText(o);
         const minor = $app.querySelector('[data-minor]');
         if (minor) minor.hidden = o.adult;
         return;
@@ -1065,15 +1152,16 @@
       if (name === 'w' || name === 'r') { S.input[name] = value === '' ? null : Number(value.replace(',', '.')); return; }
       if (name === 'feel') { S.active.feel = value; saveDraft(); return; }
       if (name === 'badDay') { S.active.badDay = checked; saveDraft(); return; }
-      if (name === 'cardioMin') { S.active.cardioMin = Number(value) || 0; }
     }
   }
   document.addEventListener('input', ev => { if (ev.target.name === 'w' || ev.target.name === 'r') onField(ev.target); });
   document.addEventListener('change', ev => {
     const el = ev.target;
+    if (window.Cardio.field(el)) return;
     if (!$sheet.contains(el)) seeing(el);
+    if (el.dataset.change === 'cardio-on') return window.Cardio.toggle(el.checked);
     if (el.dataset.change === 'import') { if (el.files[0]) importData(el.files[0]); el.value = ''; return; }
-    if (el.dataset.change === 'chart') { S.chartEx = el.value; S.chartPoint = null; render(); return; }
+    if (el.dataset.change === 'chart') { S.chartEx = el.value; S.chartPoint = null; render({ only: true }); return; }
     if (el.dataset.change === 'methods') { S.profile.methods = el.checked; persistProfile(); toast('Salvo. Vale a partir do próximo treino.'); return; }
     if (el.dataset.change === 'step') {
       const v = Number(el.value);
@@ -1083,9 +1171,10 @@
     if (el.name !== 'w' && el.name !== 'r') onField(el);
   });
   document.addEventListener('keydown', ev => {
-    const top = $layer.firstChild ? $layer : $sheet.firstChild ? $sheet : $rest.firstChild ? $rest : null;
+    const $cardio = document.getElementById('cardio');
+    const top = $layer.firstChild ? $layer : $sheet.firstChild ? $sheet : $rest.firstChild ? $rest : $cardio.firstChild ? $cardio : null;
     if (!top) return;
-    if (ev.key === 'Escape') return top === $layer ? closeLayer() : top === $rest ? actions['rest-tuck']() : closeSheet();
+    if (ev.key === 'Escape') return top === $layer ? closeLayer() : top === $rest ? actions['rest-tuck']() : top === $cardio ? actions['cardio-tuck']() : closeSheet();
     if (ev.key === 'Tab') {
       const f = [...top.querySelectorAll('button:not(:disabled),input,textarea,select')];
       const first = f[0], last = f[f.length - 1];
@@ -1101,13 +1190,28 @@
     S.tab = h; S.inWorkout = false; render({ top: true });
   });
 
+  window.Cardio.attach({ S, actions, $app, $sheet, render, openSheet, closeSheet, swap, awake: keepAwake, toast,
+    // Chegaram dados de outro aparelho: redesenha a aba sem mexer no que está aberto.
+    refresh: () => { if (S.ready && paged() && !$sheet.firstChild && !$layer.firstChild) render(); },
+    failed: again => toast('Não foi possível salvar. Verifique a conexão.', 'Tentar de novo', () => { Store.retry(); again(); }, 0),
+    dropSheet: () => { $sheet.innerHTML = ''; sheetHandler = null; sheetClosed = null; $app.inert = false; },
+    hold: on => { holding = on; if (!on) maybeCelebrate(); } });
+
   // ---------- início ----------
   window.Art.defs();
+  // Nada aqui grava nem responde a toque: é uma foto do que o aparelho já tinha.
+  function showCopy(copy) {
+    if (S.ready) return;
+    const profile = E.cleanProfile(copy.profile), plan = E.cleanPlan(copy.plan);
+    if (!profile || !plan) return;
+    const sessions = (copy.sessions || []).map(E.cleanSession).filter(Boolean);
+    $app.innerHTML = `<main id="main" class="page">${V.loading(profile, plan, sessions, !!(copy.active && copy.active.id))}</main>`;
+  }
   async function boot(saved, mode) {
     S.ready = false;
     const loading = () => { $app.innerHTML = '<main id="main" class="page"><p class="loading" role="status">Carregando seus treinos…</p></main>'; };
     try {
-      const data = mode === 'offline' ? Store.initOffline() : await Store.init(saveError, mode === 'local');
+      const data = mode === 'offline' ? Store.initOffline() : await Store.init(saveError, mode === 'local', showCopy);
       if (!data) throw new Error('offline');
       S.mode = Store.mode();
       S.profile = E.cleanProfile(data.profile);
@@ -1116,11 +1220,12 @@
       S.active = E.cleanActive(data.active);
       S.medals = data.medals === undefined && S.mode === 'cloud' ? null : E.mergeMedals(data.medals, { seen: Store.seenMedals() });
       S.inWorkout = false; S.stale = false;
+      try { window.Cardio.load(data.cardio); } catch (e) { console.warn('cardio', e); window.Cardio.load(null); }
       if (S.plan && data.plan && !data.plan.cycle) persistPlan();
     } catch (e) {
       const nodb = e && e.message === 'nodb';
       const kept = Store.initOffline();
-      $app.innerHTML = `<main id="main" class="page full"><h1>${nodb ? 'Não foi possível acessar seus dados' : 'Não foi possível carregar'}</h1><p>Seus dados não foram apagados. Verifique a conexão e se você entrou na sua conta, e tente de novo.</p>${btn('reload', 'Tentar de novo', 'primary block')}${kept ? btn('offline', 'Continuar o treino deste aparelho', 'block') : ''}${nodb ? btn('local-only', 'Usar só neste navegador', 'quiet block') + '<p class="muted">O que for registrado assim não aparece na sua conta.</p>' : ''}</main>`;
+      $app.innerHTML = `<main id="main" class="page full"><h1>${nodb ? 'Não foi possível acessar seus dados' : 'Não foi possível carregar'}</h1><p>Seus dados não foram apagados. Verifique a conexão e se você entrou na sua conta, e tente de novo.</p>${btn('reload', 'Tentar de novo', 'primary block')}${kept ? btn('offline', kept.active ? 'Continuar o treino deste aparelho' : 'Continuar o cardio deste aparelho', 'block') : ''}${nodb ? btn('local-only', 'Usar só neste navegador', 'quiet block') + '<p class="muted">O que for registrado assim não aparece na sua conta.</p>' : ''}</main>`;
       actions.reload = () => { loading(); boot(saved); };
       actions['local-only'] = () => { loading(); boot(saved, 'local'); };
       actions.offline = () => { loading(); boot(saved, 'offline'); };
@@ -1134,10 +1239,13 @@
     if (saved && saved.onb && saved.onb.profile) S.onb = saved.onb;
     // Na primeira abertura com medalhas, o que já foi merecido entra de uma vez.
     awardMedals();
+    try { window.Cardio.award(S); } catch (e) { console.warn('cardio', e); }
     // Fechar o app não encerra o treino: reabre direto nele, a menos que a pessoa tenha saído de propósito.
     if (S.active && !S.onb && E.canTrain(S.profile, S.plan) === 'ok' && !checkStale() && !S.active.minimized) { S.inWorkout = true; prepare(); }
     render();
     maybeAsk(); // pergunta que ficou sem resposta antes de o app fechar
+    // Fora do treino, deixa o relevo da medalha em destaque pronto antes de a aba ser aberta.
+    setTimeout(() => { const m = !S.inWorkout && S.plan && V.latestMedal(S); if (m && window.Medal3D) window.Medal3D.warm(m.id, m.date); }, 2500);
   }
 
   const hot = window.claude && window.claude.hot;

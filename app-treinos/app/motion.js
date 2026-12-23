@@ -9,7 +9,7 @@
   function introCoin(coin) {
     if (!coin || reduced() || !coin.animate) return;
     root.Art.wake();
-    anim($('.c-spin', coin), [{ transform: 'rotateY(-200deg)' }, { transform: 'rotateY(0deg)' }], { duration: 1300, delay: 120, easing: 'cubic-bezier(.16,.8,.22,1)' });
+    anim($('.c-spin', coin), [{ transform: 'rotateY(-70deg)' }, { transform: 'rotateY(0deg)' }], { duration: 1000, delay: 120, easing: 'cubic-bezier(.16,.8,.22,1)' });
   }
 
   // Girar a medalha com o dedo, com inércia; parar o dedo antes de soltar não dá impulso.
@@ -42,12 +42,13 @@
     coin.addEventListener('pointerup', up); coin.addEventListener('pointercancel', up);
     return { stop: () => cancelAnimationFrame(raf) };
   }
-  function detail(el) {
+  // `turned`: a medalha está crescendo da grade (View Transition); só gira depois de chegar.
+  function detail(el, turned) {
     const coin = $('.c3d', el);
-    if (!reduced()) anim(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 220 });
+    if (!reduced() && !turned) anim(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 220 });
     if (!coin || coin.dataset.locked) return null;   // bloqueada não gira
-    if (!reduced()) anim($('.drag', el), [{ transform: 'scale(.86)' }, { transform: 'scale(1)' }], { duration: 420 });
-    introCoin(coin);
+    if (!reduced() && !turned) anim($('.drag', el), [{ transform: 'scale(.86)' }, { transform: 'scale(1)' }], { duration: 420 });
+    if (turned) turned.then(() => { if (coin.isConnected) introCoin(coin); }); else introCoin(coin);
     return spinner(coin);
   }
 
@@ -87,6 +88,7 @@
     const coin = $('.c3d', el);
     root.Art.wake();
     root.Art.prepare(); // o relevo leva um instante: antes da animação, não no meio dela
+    if (coin.dataset.id && root.Medal3D) root.Medal3D.warm(coin.dataset.id, coin.dataset.date, true); // a queda mostra o verso
     if (reduced() || !el.animate) return spinner(coin);
     const running = [];
     const run = (target, frames, opts) => running.push(anim(target, frames, { fill: 'both', ...opts }));
@@ -141,6 +143,9 @@
     $$('[data-ring]', page).forEach(el => anim(el, [{ strokeDashoffset: el.getAttribute('stroke-dasharray') }, { strokeDashoffset: el.getAttribute('stroke-dashoffset') }], { duration: 900, delay: 250 }));
     $$('[data-pop]', page).slice(0, 9).forEach((el, i) => anim(el, [{ opacity: 0, transform: 'perspective(400px) rotateY(-70deg) scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 520, delay: 180 + i * 60 }));
     loadBar($('.bar-svg', page));
+    // Cardio: a esfera parte do zero depois que as anilhas entram; as barras da semana sobem do chão.
+    $$('.cw-stand .cw', page).forEach(el => { const p = Number(el.dataset.p); root.Watch.set(el, 0); setTimeout(() => { if (el.isConnected) root.Watch.to(el, p); }, 700); });
+    $$('.bars-chart .b', page).forEach((el, i) => anim(el, [{ transform: 'scaleY(0)' }, { transform: 'scaleY(1)' }], { duration: 520, delay: 200 + i * 50 }));
     introCoin($('.hero-medal .c3d', page));
   }
   const loadBar = (svg, onlyLast) => root.Art.loadBar(svg, onlyLast);

@@ -1,6 +1,6 @@
 /* Biblioteca de exercícios.
    Linha: id | nome | músculo principal | secundários | padrão | equipamento | nível mínimo | marcas | dica
-   marcas: c=composto, j=joelho, o=ombro, l=lombar, s=medido em segundos, u=um lado por vez
+   marcas: c=composto, j=joelho, o=ombro, l=lombar, s=medido em segundos, u=um lado por vez, m=um halter só
    O id é gravado no histórico: nunca mude um id já publicado. */
 (function (root) {
   'use strict';
@@ -11,7 +11,7 @@
     'legh|Leg press horizontal|quadriceps|gluteo|squat|maq|1|cj|Pés na largura do quadril, joelhos seguindo a direção dos pés.',
     'hack|Agachamento hack|quadriceps|gluteo|squat|maq|2|cj|Costas inteiras no apoio. Desça com controle.',
     'smith_sq|Agachamento no Smith|quadriceps|gluteo|squat|maq|2|cjl|Pés um pouco à frente da barra. Ajuste as travas antes.',
-    'goblet|Agachamento goblet|quadriceps|gluteo|squat|halter|1|cj|Halter junto ao peito, tronco alto, joelhos para fora.',
+    'goblet|Agachamento goblet|quadriceps|gluteo|squat|halter|1|cjm|Halter junto ao peito, tronco alto, joelhos para fora.',
     'back_sq|Agachamento livre com barra|quadriceps|gluteo,lombar|squat|barra|2|cjl|Use as travas do suporte. Tronco firme durante toda a repetição.',
     'bw_sq|Agachamento com peso do corpo|quadriceps|gluteo|squat|peso|1|cj|Sente para trás e para baixo, calcanhares no chão.',
     'band_sq|Agachamento com elástico|quadriceps|gluteo|squat|elas|1|cj|Pise no elástico e segure nos ombros.',
@@ -36,7 +36,7 @@
     'hip_thrust|Elevação pélvica com barra|gluteo|posterior|hip_ext|barra|2|c|Queixo recolhido. No topo, costelas baixas e glúteos contraídos.',
     'hip_machine|Elevação pélvica na máquina|gluteo|posterior|hip_ext|maq|1|c|Apoie bem as escápulas e estenda o quadril por completo.',
     'glute_br|Ponte de glúteos|gluteo|posterior|hip_ext|peso|1|c|Pés perto do quadril. Segure um instante no topo.',
-    'hip_db|Elevação pélvica com halter|gluteo|posterior|hip_ext|halter|1|c|Halter sobre o quadril, costas apoiadas no banco.',
+    'hip_db|Elevação pélvica com halter|gluteo|posterior|hip_ext|halter|1|cm|Halter sobre o quadril, costas apoiadas no banco.',
     'kickback|Glúteo na polia|gluteo||hip_ext|cabo|1|u|Tronco estável; não arqueie a lombar para subir mais.',
     'abd|Cadeira abdutora|gluteo||abduction|maq|1||Abra com controle e não deixe as placas baterem.',
     'band_abd|Abdução com elástico|gluteo||abduction|elas|1||Elástico acima dos joelhos, passos curtos para o lado.',
@@ -67,7 +67,7 @@
     'band_pulld|Puxada com elástico|costas|biceps|pull_v|elas|1|c|Elástico preso no alto, ajoelhado.',
     'row_cable|Remada baixa na polia|costas|biceps,ombro_post|pull_h|cabo|1|c|Junte as escápulas sem balançar o tronco.',
     'row_m|Remada na máquina com apoio|costas|biceps,ombro_post|pull_h|maq|1|c|Peito no apoio o tempo todo.',
-    'row_db|Remada unilateral com halter|costas|biceps,ombro_post|pull_h|halter|1|cu|Apoie a mão no banco e leve o cotovelo ao quadril.',
+    'row_db|Remada unilateral com halter|costas|biceps,ombro_post|pull_h|halter|1|cum|Apoie a mão no banco e leve o cotovelo ao quadril.',
     'row_inc|Remada no banco inclinado|costas|biceps,ombro_post|pull_h|halter|1|c|Peito apoiado no banco a 30 graus.',
     'row_bar|Remada curvada com barra|costas|biceps,ombro_post,lombar|pull_h|barra|2|cl|Tronco fixo, coluna neutra.',
     'band_row|Remada com elástico|costas|biceps,ombro_post|pull_h|elas|1|c|Elástico preso à frente ou nos pés.',
@@ -100,7 +100,7 @@
     'tri_bar|Tríceps na polia com barra|triceps||tri_ext|cabo|1||Estenda por completo sem usar o tronco.',
     'tri_over|Tríceps acima da cabeça na polia|triceps||tri_ext|cabo|1|o|Cotovelos apontados para frente.',
     'tri_m|Tríceps na máquina|triceps||tri_ext|maq|1||Costas no apoio, empurre até estender.',
-    'tri_db|Tríceps francês com halter|triceps||tri_ext|halter|2|o|Um halter com as duas mãos, atrás da cabeça.',
+    'tri_db|Tríceps francês com halter|triceps||tri_ext|halter|2|om|Um halter com as duas mãos, atrás da cabeça.',
     'tri_band|Tríceps com elástico|triceps||tri_ext|elas|1||Elástico preso no alto.',
     'dip_bench|Mergulho no banco|triceps|peito,ombro_ant|tri_ext|peso|1|o|Desça só até os cotovelos em 90 graus.',
 
@@ -109,7 +109,7 @@
     'calf_sit|Panturrilha sentado|panturrilha||calf|maq|1||Amplitude completa, sem quicar.',
     'calf_leg|Panturrilha no leg press|panturrilha||calf|maq|1||Joelhos estendidos sem travar.',
     'calf_bw|Panturrilha em pé no degrau|panturrilha||calf|peso|1||Calcanhar desce além do degrau.',
-    'calf_db|Panturrilha com halter|panturrilha||calf|halter|1|u|Um pé por vez no degrau.',
+    'calf_db|Panturrilha com halter|panturrilha||calf|halter|1|um|Um pé por vez no degrau.',
 
     // Core
     'crunch_m|Abdominal na máquina|abdomen||core_flex|maq|1||Enrole o tronco; não puxe com os braços.',
@@ -126,7 +126,7 @@
     const [id, name, m, sec, pattern, eq, lv, flags, tip] = line.split('|');
     return {
       id, name, m, sec: sec ? sec.split(',') : [], pattern, eq, lv: Number(lv),
-      comp: flags.includes('c'), timed: flags.includes('s'), uni: flags.includes('u'),
+      comp: flags.includes('c'), timed: flags.includes('s'), uni: flags.includes('u'), one: flags.includes('m'),
       joints: [flags.includes('j') && 'joelho', flags.includes('o') && 'ombro', flags.includes('l') && 'lombar'].filter(Boolean),
       tip
     };

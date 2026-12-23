@@ -578,6 +578,14 @@
     abduction: 'abdução', adduction: 'adução'
   };
 
+  function lowNote(days, minutes, names) {
+    const start = 'Com ' + days + ' dias de ' + minutes + ' min, ';
+    const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' e ' + names[names.length - 1] : names[0];
+    return (names.length === 1 ? start + 'este músculo recebe menos séries que o ideal para o seu nível: ' + list + '.'
+      : names.length < 5 ? start + 'estes músculos recebem menos séries que o ideal para o seu nível: ' + list + '.'
+        : start + 'a ficha cobre o básico: ' + names.length + ' músculos ficam com menos séries que o ideal.') + ' Para mudar, aumente os dias ou os minutos.';
+  }
+
   function addNotes(plan, profile, eff) {
     const n = plan.notes;
     if (eff.methods) n.push('Bi set, tri set, drop set e rest-pause entram da semana 2 à 5 do ciclo, em exercícios com pelo menos 3 treinos sem dor.');
@@ -589,7 +597,7 @@
     if (eff.level === 1 && profile.days >= 5) n.push('Para quem está começando ou voltando, 3 ou 4 dias costumam bastar. Com ' + profile.days + ' dias, respeite ao menos um dia de descanso.');
     if (profile.equip === 'casa') n.push('Sem pesos, as puxadas dependem de um elástico bem preso, e a progressão de carga é limitada.');
     const low = volumeReport(plan, profile).filter(r => r.status === 'abaixo');
-    if (low.length) n.push('No tempo escolhido, ficam abaixo da faixa: ' + low.map(r => X.MUSCLES[r.m].toLowerCase()).join(', ') + '. Aumentar os minutos ou os dias resolve.');
+    if (low.length) n.push(lowNote(profile.days, profile.minutes, low.map(r => X.MUSCLES[r.m].toLowerCase())));
     plan.workouts.forEach(w => { if (estimateMinutes(w) > profile.minutes + 1) n.push('O treino ' + w.id + ' deve passar do tempo: cerca de ' + estimateMinutes(w) + ' min.'); });
   }
 
@@ -991,6 +999,88 @@
     };
   }
   // "Conquistada" e "já mostrada" ficam separadas, para a comemoração aparecer uma vez só.
+  // ---------- cardio ----------
+  // Meta semanal em minutos moderados; um minuto forte vale dois (OMS 2020). Separada da musculação:
+  // não entra na barra, na sequência nem nas medalhas de treino.
+  const CARDIO_START = { zero: 40, h1: 60, h2: 90, mais: 150 };
+  const CARDIO_IDS = ['cardio1', 'lap1', 'm1000', 'both'];
+  const CARDIO_MIN = 40, CARDIO_MAX = 300, CARDIO_MAX_CLEARED = 150;
+  const cardioWorth = c => c.min * (c.effort === 'forte' ? 2 : 1);
+  const cardioCleared = p => !!(p && p.screening && p.screening.status !== 'ok');
+  const cardioHeavy = p => !!p && (p.days * p.minutes >= 300 || p.intensity === 'intensa');
+  function cardioTarget(p) {
+    if (cardioCleared(p)) return CARDIO_MAX_CLEARED;
+    if (!p) return 150;
+    const fat = p.goal1 === 'gordura', build = g => g === 'massa' || g === 'forca';
+    const t = fat && !build(p.goal2) ? 200 : fat || p.goal2 === 'gordura' || p.deficit ? 180 : 150;
+    return cardioHeavy(p) ? Math.min(t, 180) : t;
+  }
+  const cardioStep = p => cardioHeavy(p) || cardioCleared(p) ? 10 : 15;
+  const cardioStart = (p, now) => cardioCleared(p) ? CARDIO_MIN : CARDIO_START[now] || CARDIO_MIN;
+  function cardioSums(log) {
+    const out = {};
+    log.forEach(c => { const k = weekKey(c.date); out[k] = (out[k] || 0) + cardioWorth(c); });
+    return out;
+  }
+  // A meta é refeita a partir da base e dos registros: dois aparelhos chegam sempre ao mesmo número.
+  // `past` guarda a meta das semanas anteriores a uma mudança; `light` são as semanas leves (a meta não sobe).
+  function cardioWeeks(state, log, profile, light = new Set(), now = today()) {
+    const out = {}, sums = cardioSums(log), put = (k, goal) => { out[k] = { goal, done: sums[k] || 0, met: (sums[k] || 0) >= goal }; };
+    Object.entries(state.past || {}).forEach(([k, goal]) => put(k, goal));
+    if (!state.on) return out;
+    const end = weekKey(now), first = state.since && weekKey(state.since) < end ? weekKey(state.since) : end;
+    const top = cardioTarget(profile), step = cardioStep(profile);
+    let goal = cardioCleared(profile) ? Math.min(state.base, CARDIO_MAX_CLEARED) : state.base, low = 0;
+    for (let k = first; k <= end; k = addDays(k, 7)) {
+      put(k, goal);
+      if (k === end) break;
+      const done = sums[k] || 0;
+      if (done >= goal) { if (!light.has(k) && goal < top) goal = Math.min(top, goal + step); low = 0; }
+      else if (done * 2 >= goal || k === first) low = 0; // a primeira semana, começada no meio, só conta a favor
+      else if (++low >= 2) { goal = Math.max(CARDIO_MIN, goal - 15); low = 0; }
+    }
+    return out;
+  }
+  const cardioSplit = goal => { const n = Math.max(2, Math.min(5, Math.ceil(goal / 30))); return { n, each: Math.round(goal / n / 5) * 5 }; };
+  // Medalhas de cardio. `weeks` vem de cardioWeeks; a semana completa pede também a meta de musculação.
+  function cardioMedals(weeks, log, sessions, goalNow) {
+    const earned = {}, acc = {}, lifted = {};
+    let total = 0;
+    sessions.filter(counts).forEach(s => { const k = weekKey(s.date); (lifted[k] = lifted[k] || { goal: s.goalDays || goalNow, dates: [] }).dates.push(s.date); });
+    const give = (id, date) => { if (!earned[id] || date < earned[id]) earned[id] = date; };
+    log.slice().sort((a, b) => a.date.localeCompare(b.date) || a.startedAt - b.startedAt).forEach(c => {
+      const k = weekKey(c.date), l = lifted[k];
+      acc[k] = (acc[k] || 0) + cardioWorth(c); total += c.min;
+      if (c.min >= 10) give('cardio1', c.date);
+      if (total >= 1000) give('m1000', c.date);
+      if (weeks[k] && acc[k] >= weeks[k].goal) {
+        give('lap1', c.date);
+        if (l && l.dates.length >= l.goal) { const day = l.dates.slice().sort()[l.goal - 1]; give('both', day > c.date ? day : c.date); }
+      }
+    });
+    return { earned, total, progress: { cardio1: [earned.cardio1 ? 1 : 0, 1], lap1: [earned.lap1 ? 1 : 0, 1], both: [earned.both ? 1 : 0, 1], m1000: [Math.min(1000, total), 1000] } };
+  }
+  // Estado do cardio: ajustes, metas das semanas passadas e medalhas. Fica num documento
+  // separado para uma versão antiga do app, aberta em outra aba, não apagar nada ao limpar o que não conhece.
+  function cleanCardio(d) {
+    const past = {}, earned = {}, seen = {};
+    Object.entries((d && d.past) || {}).slice(-300).forEach(([k, v]) => { if (isDate(k)) past[k] = Math.round(num(v, CARDIO_MIN, CARDIO_MAX, CARDIO_MIN)); });
+    CARDIO_IDS.forEach(id => { if (d && d.earned && isDate(d.earned[id])) earned[id] = d.earned[id]; if (d && d.seen && d.seen[id]) seen[id] = true; });
+    return { v: 1, on: !!(d && d.on), asked: !!(d && d.asked), base: Math.round(num(d && d.base, CARDIO_MIN, CARDIO_MAX, CARDIO_MIN)), since: d && isDate(d.since) ? d.since : '', past, earned, seen, updated: num(d && d.updated, 0, 1e14, 0) };
+  }
+  // Soma duas cópias (dois aparelhos, ou um backup): os ajustes são os mais novos; medalha conquistada não se perde.
+  function mergeCardio(a, b) {
+    const x = cleanCardio(a), y = cleanCardio(b), [old, now] = x.updated > y.updated ? [y, x] : [x, y];
+    const earned = Object.assign({}, old.earned);
+    Object.keys(now.earned).forEach(id => { if (!earned[id] || now.earned[id] < earned[id]) earned[id] = now.earned[id]; });
+    return Object.assign({}, now, { asked: x.asked || y.asked, past: Object.assign({}, old.past, now.past), earned, seen: Object.assign({}, old.seen, now.seen) });
+  }
+  function cleanCardioEntry(c) {
+    if (!c || !idOk(c.id) || !isDate(c.date)) return null;
+    const min = Math.round(num(c.min, 0, 600, 0));
+    return min ? { v: 1, id: c.id, date: c.date, startedAt: num(c.startedAt, 0, 1e14, 0), min, effort: c.effort === 'forte' ? 'forte' : 'mod', goalMin: Math.round(num(c.goalMin, 0, CARDIO_MAX, 0)), source: c.source === 'timer' ? 'timer' : 'manual' } : null;
+  }
+
   function cleanMedals(m) {
     const earned = {}, seen = {};
     MEDAL_IDS.forEach(id => {
@@ -1079,19 +1169,19 @@
       swapped: arr(d.swapped).filter(known).slice(0, 20), week: Math.round(num(d.week, 1, 6, 1)), level: Math.round(num(d.level, 1, 4, 1)),
       id: d.id, planId: idOk(d.planId) ? d.planId : '', workoutId: str(d.workoutId, 2), workoutName: str(d.workoutName, 60), date: d.date, startedAt, deload: !!d.deload, items,
       idx: Math.round(num(d.idx, 0, items.length - 1, 0)), restEndsAt: num(d.restEndsAt, 0, 9e15, 0), restCompact: !!d.restCompact, restTotal: num(d.restTotal, 0, 900, 0),
-      finishing: !!d.finishing, feel: ['leve', 'certo', 'pesado'].includes(d.feel) ? d.feel : 'certo', badDay: !!d.badDay, cardioMin: num(d.cardioMin, 0, 300, 0),
+      finishing: !!d.finishing, feel: ['leve', 'certo', 'pesado'].includes(d.feel) ? d.feel : 'certo', badDay: !!d.badDay, cardioMin: num(d.cardioMin, 0, 300, 0), cardioSet: !!d.cardioSet,
       lastAt: num(d.lastAt || d.updatedAt, 0, 9e15, startedAt), updatedAt: num(d.updatedAt, 0, 9e15, 0), view: d.view === 'focus' ? 'focus' : 'all', minimized: !!d.minimized,
       pauses: arr(d.pauses).slice(0, 20).map(p => ({ from: num(p && p.from, 0, 9e15, 0), to: num(p && p.to, 0, 9e15, 0) }))
     };
   }
 
   const api = {
-    METHOD_NAMES, TECH_OK, CYCLE_WEEKS, groupType, cycleInfo, waveRir, cycleSummary, sessionPlan, pendingStage, maxStages, stageLoad, learn, fatigued,
+    lowNote, METHOD_NAMES, TECH_OK, CYCLE_WEEKS, groupType, cycleInfo, waveRir, cycleSummary, sessionPlan, pendingStage, maxStages, stageLoad, learn, fatigued,
     GOALS, EXPERIENCE, INTENSITY, EQUIPMENT, STEPS, MAJOR, PATTERN_NAMES, CLEARANCE_DAYS,
     today, addDays, diffDays, weekKey, toDate, effective, canTrain, strictestScreening, clearanceExpired, chooseSplit, buildPlan, estimateMinutes,
     weeklyVolume, volumeReport, alternatives, allowed, replaceItem, addItem, removeItem,
     isDeload, sessionItem, ceilings, floors, exposures, suggest, nextSet, workingWeight, referenceWeight, isStale, elapsedMs, durationMin, progressOf, cleanActive, isStalled, diagnose, review,
-    counts, weekStats, MEDAL_IDS, MEDAL_RANK, medalStatus, cleanMedals, mergeMedals, nextWorkoutIndex, records, e1rm, cleanProfile, cleanPlan, cleanSession
+    counts, weekStats, MEDAL_IDS, MEDAL_RANK, CARDIO_IDS, CARDIO_MIN, CARDIO_MAX, CARDIO_MAX_CLEARED, ymd, cardioCleared, cardioTarget, cardioStep, cardioStart, cardioWeeks, cardioSplit, cardioMedals, cardioWorth, cleanCardio, mergeCardio, cleanCardioEntry, medalStatus, cleanMedals, mergeMedals, nextWorkoutIndex, records, e1rm, cleanProfile, cleanPlan, cleanSession
   };
   root.Engine = api;
   if (typeof module !== 'undefined') module.exports = api;

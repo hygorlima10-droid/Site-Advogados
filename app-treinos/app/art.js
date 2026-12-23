@@ -102,12 +102,19 @@
     { id: 'evo', name: 'Primeira evolução', metal: 'bronze', enamel: 'green', family: 'PROGRESSO', need: 1, unit: 'evolução', text: 'Mais carga ou mais repetições que a sua melhor marca, sem chegar ao limite e sem dor.' },
     { id: 't10', name: '10 treinos', metal: 'steel', enamel: 'red', family: 'VOLUME', need: 10, unit: 'treinos', text: 'Dez treinos registrados. Já é hábito começando.' },
     { id: 'streak4', name: '4 semanas seguidas', metal: 'steel', enamel: 'blue', family: 'CONSTÂNCIA', need: 4, unit: 'semanas', text: 'Um mês inteiro aparecendo.' },
-    { id: 'cycle', name: 'Ciclo completo', metal: 'gold', enamel: 'green', family: 'PROGRESSO', need: 6, unit: 'semanas', text: 'Treino em seis semanas diferentes com a mesma ficha.' },
+    { id: 'cycle', name: '6 semanas de ficha', metal: 'gold', enamel: 'green', family: 'PROGRESSO', need: 6, unit: 'semanas', text: 'Seis semanas treinando com a mesma ficha.' },
     { id: 't50', name: '50 treinos', metal: 'gold', enamel: 'red', family: 'VOLUME', need: 50, unit: 'treinos', text: 'Cinquenta vezes você escolheu treinar.' },
     { id: 'back', name: 'De volta', metal: 'steel', enamel: 'green', family: 'PROGRESSO', need: 1, unit: 'retorno', text: 'Voltar depois de parar também é conquista.' },
     { id: 't100', name: '100 treinos', metal: 'gold', enamel: 'iron', family: 'VOLUME', need: 100, unit: 'treinos', text: 'Cem treinos. Pouca gente chega aqui.' }
   ];
-  const BY_ID = Object.fromEntries(MEDALS.map(m => [m.id, m]));
+  // Cardio: grupo à parte, para não mexer na contagem "x de 9".
+  const CARDIO_MEDALS = [
+    { id: 'cardio1', name: 'Primeiro cardio', metal: 'bronze', enamel: 'teal', family: 'CARDIO', need: 1, unit: 'cardio', text: 'Dez minutos ou mais. O fôlego também se treina.' },
+    { id: 'lap1', name: 'Primeira volta', metal: 'steel', enamel: 'teal', family: 'CARDIO', need: 1, unit: 'semana', text: 'Primeira meta semanal de cardio cumprida: a esfera deu a volta inteira.' },
+    { id: 'both', name: 'Semana completa', metal: 'gold', enamel: 'teal', family: 'CARDIO', need: 1, unit: 'semana', text: 'Musculação e cardio, as duas metas na mesma semana.' },
+    { id: 'm1000', name: '1.000 minutos', metal: 'gold', enamel: 'iron', family: 'CARDIO', need: 1000, unit: 'minutos', text: 'Mil minutos de cardio somados, um de cada vez.' }
+  ];
+  const BY_ID = Object.fromEntries([...MEDALS, ...CARDIO_MEDALS].map(m => [m.id, m]));
 
   // Emblemas próprios, numa grade de -50 a 50.
   const rr = (x, y, w, h, r = 3) => `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${h - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${2 * r - w}a${r} ${r} 0 0 1 ${-r} ${-r}v${2 * r - h}a${r} ${r} 0 0 1 ${r} ${-r}z`;
@@ -119,8 +126,18 @@
     return `M${p(r2, a0)}A${r2} ${r2} 0 ${big} 1 ${p(r2, a1)}L${p(r1, a1)}A${r1} ${r1} 0 ${big} 0 ${p(r1, a0)}z`;
   };
 
+  const dot = (x, y, r) => `M${x + r} ${y}A${r} ${r} 0 1 1 ${x - r} ${y}A${r} ${r} 0 1 1 ${x + r} ${y}z`;
+  const ring = (y, ro, ri) => dot(0, y, ro) + `M${ri} ${y}A${ri} ${ri} 0 1 0 ${-ri} ${y}A${ri} ${ri} 0 1 0 ${ri} ${y}z`;
+  // Retângulo de b até t a partir de (0, y), girado de a graus: ponteiro e botões do cronômetro.
+  const spoke = (y, a, w, b, t) => { const c = Math.cos(a * Math.PI / 180), n = Math.sin(a * Math.PI / 180), p = (u, v) => `${(u * c + v * n).toFixed(2)} ${(y + u * n - v * c).toFixed(2)}`; return `M${p(-w / 2, t)}L${p(w / 2, t)}L${p(w / 2, b)}L${p(-w / 2, b)}z`; };
+  const watch = (y, ro, ri, k) => ring(y, ro, ri) + rr(-3.5 * k, y - ro - 4 * k, 7 * k, 5.5 * k, .5 * k) + rr(-7.5 * k, y - ro - 11 * k, 15 * k, 7.5 * k, 2 * k);
+
   function emblem(id) {
     switch (id) {
+      case 'cardio1': return { d: watch(6, 35, 26, 1) + spoke(6, 45, 9, 36, 43) + spoke(6, -45, 9, 36, 43) + dot(0, 6, 5.5) + spoke(6, 48, 4.6, 3, 19) + [90, 180, 270, 0].map(a => spoke(6, a, 4, 17.5, 23)).join('') };
+      case 'lap1': return { d: arc(26, 38, -66, 246) + dot(0, -32, 9.5) + 'M-16 1L-10.5 -4.5L-3.5 2.5L11 -13L16.5 -7.5L-3.5 13.5z' };
+      case 'both': return { d: watch(5, 40, 31.5, 1) + dumbbell(.82).replace(/M(\S+) (\S+?)h/g, (_, x, y) => `M${x} ${+y + 5}h`) };
+      case 'm1000': return { text: '1.000', size: 39, dy: 23, d: watch(3, 13, 8.6, .55) + spoke(3, 45, 2.6, 0, 6) };
       case 'first': return { d: dumbbell(1.18), rot: -35 };
       case 'week1': return { d: [-31, -9, 13].map(x => rr(x, -18, 18, 36, 6)).join(''), cut: 'M-27 1l4 4 7-9M-5 1l4 4 7-9M17 1l4 4 7-9' };
       case 'evo': return { d: [0, 1, 2].map(c => Array.from({ length: c + 1 }, (_, i) => rr(-35 + c * 25, 20 - i * 13, 20, 10, 4)).join('')).join('') + 'M-36 -2L18 -36l-9 -1 1 -7 24 1 -6 23 -7 -2 3 -8L-30 7z' };
@@ -185,5 +202,5 @@
     return true;
   }
 
-  root.Art = { defs, prepare: scan, barbell, loadBar, coin, coin3d, emblem, wake, MEDALS, BY_ID, PLATES };
+  root.Art = { defs, prepare: scan, barbell, loadBar, coin, coin3d, emblem, wake, MEDALS, CARDIO_MEDALS, BY_ID, PLATES };
 })(window);

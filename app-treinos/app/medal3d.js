@@ -7,7 +7,7 @@
   const FONT = '"Barlow Condensed","Arial Narrow",sans-serif';
   const VIEW = 1.26;                                    // o canvas é 26% maior que a medalha
   const METAL = { bronze: [.76, .345, .155], steel: [.70, .725, .77], gold: [1.0, .665, .215], iron: [.115, .14, .185] };
-  const ENAMEL = { red: [.30, .006, .022], blue: [.008, .045, .30], green: [.003, .125, .060], iron: [.030, .036, .050] };
+  const ENAMEL = { red: [.30, .006, .022], blue: [.008, .045, .30], green: [.003, .125, .060], iron: [.030, .036, .050], teal: [.002, .115, .150] };
 
   // ---------- relevo ----------
   // Distância até a borda do desenho (em pixels), com correção pelo serrilhado: é dela que sai o chanfro.
@@ -111,7 +111,7 @@
   }
   function backMaps(id, date) {
     const m = root.Art.BY_ID[id], g = board(), px = N / 2 / SPAN, words = m.name.split(' ');
-    const lines = words.length > 2 ? [words.slice(0, -1).join(' '), words.slice(-1)[0]] : words.length === 2 && m.name.length > 11 ? words : [m.name];
+    const lines = words.length > 3 ? [words.slice(0, 2).join(' '), words.slice(2).join(' ')] : words.length > 2 ? [words.slice(0, -1).join(' '), words.slice(-1)[0]] : words.length === 2 && m.name.length > 11 ? words : [m.name];
     const fit = (t, size, y, max) => { do g.font = `700 ${size}px ${FONT}`; while (g.measureText(t).width > max && (size -= 1) > 8); g.fillText(t, 0, y); };
     const two = lines.length > 1;
     lines.forEach((l, i) => fit(l, two ? 25 : 28, (two ? -9 : 4) + i * 25, 112));
@@ -338,11 +338,28 @@ void main(){ vec2 o = gl_FragCoord.xy / 128. - 1.; vec3 d = vec3(o, 1. - abs(o.x
     if (maps.size > 4) { const [k, old] = maps.entries().next().value; old.forEach(t => gl.deleteTexture(t)); maps.delete(k); }
     return v;
   }
+  const queued = new Set();
+  function later(key, make) {
+    if (queued.has(key)) return;
+    queued.add(key);
+    setTimeout(() => { queued.delete(key); if (gl && !gl.isContextLost()) getMaps(key, make); }, 1600);
+  }
+  // Calcula com antecedência o que a medalha vai precisar (both: frente e verso já).
+  function warm(id, date = '', both = false) {
+    if (!start()) return;
+    getMaps(`f|${id}|true`, () => frontMaps(id, true));
+    if (both) getMaps(`b|${id}|${date}`, () => backMaps(id, date)); else later(`b|${id}|${date}`, () => backMaps(id, date));
+  }
   /* desenha no canvas 2D `out`: m = matriz 3x3 por colunas (medalha -> mundo) */
   function draw(out, { id, date = '', locked = false, full = true, m }) {
     if (!start()) return false;
     const def = root.Art.BY_ID[id], size = out.width;
-    const f = getMaps(`f|${id}|${full}`, () => frontMaps(id, full)), b = getMaps(`b|${id}|${date}`, () => backMaps(id, date));
+    const f = getMaps(`f|${id}|${full}`, () => frontMaps(id, full));
+    // O verso só é calculado na hora se estiver à vista; de frente, fica para logo depois.
+    const bk = `b|${id}|${date}`, make = () => backMaps(id, date);
+    let b = maps.get(bk);
+    if (!b && m[8] < .2) b = getMaps(bk, make);
+    if (b) getMaps(bk, make); else { b = f; later(bk, make); }
     if (cv.width !== size) cv.width = cv.height = size;
     gl.viewport(0, 0, size, size);
     // calcula só o retângulo que a medalha ocupa nesta pose
@@ -368,5 +385,5 @@ void main(){ vec2 o = gl_FragCoord.xy / 128. - 1.; vec3 d = vec3(o, 1. - abs(o.x
 
   // Relevos dependem da fonte do app: se ela chegar depois, refaz.
   const reset = () => { if (gl) maps.forEach(v => v.forEach(t => gl.deleteTexture(t))); maps.clear(); };
-  root.Medal3D = { start, reset, draw, pose, fromCss, VIEW, get ok() { return !dead; } };
+  root.Medal3D = { start, reset, draw, warm, pose, fromCss, VIEW, get ok() { return !dead; } };
 })(window);

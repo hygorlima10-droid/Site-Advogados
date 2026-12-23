@@ -50,6 +50,7 @@
   ];
 
   const screeningDone = o => o.adult && QUESTIONS.every(q => o.answers[q[0]] !== undefined);
+  const missingText = o => { const n = (o.adult ? 0 : 1) + QUESTIONS.filter(q => o.answers[q[0]] === undefined).length; return n ? (n === 1 ? 'Falta 1 resposta' : 'Faltam ' + n + ' respostas') : ''; };
   const stepsBar = (n, total) => `<div class="steps-bar" role="img" aria-label="Passo ${n} de ${total}">${Array.from({ length: total }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div>`;
 
   function onboarding(S) {
@@ -72,10 +73,11 @@
         <div class="panel"><ul class="list">${QUESTIONS.map(([id, text]) => `<li class="question"><span id="q-${id}">${text}</span>
           <div class="choices" role="radiogroup" aria-labelledby="q-${id}">${choice('q_' + id, 'n', 'Não', o.answers[id] === false)}${choice('q_' + id, 's', 'Sim', o.answers[id] === true)}</div></li>`).join('')}</ul></div>
         <p class="muted" data-minor ${o.adult ? 'hidden' : ''}>Este app é apenas para maiores de 18 anos.</p>
+        <p class="muted missing" data-missing role="status">${missingText(o)}</p>
         ${nav(done)}`;
     }
     if (o.step === 'clearance') return `${stepsBar(1, 5)}<h1>Fale com um médico antes</h1>
-      <div class="note bad">Uma ou mais respostas indicam risco. O gerador fica bloqueado até você confirmar que passou por avaliação e foi liberado.</div>
+      <div class="note bad">Uma ou mais respostas indicam risco. Você só poderá montar a ficha depois de confirmar que um médico liberou.</div>
       <div class="panel"><label class="check"><input type="checkbox" name="cleared" data-k="cleared" ${o.cleared ? 'checked' : ''}> Passei por avaliação médica e tenho liberação para fazer musculação.</label></div>
       <p class="muted">Com liberação, a ficha fica em intensidade leve e sem métodos avançados. A confirmação vale por 6 meses.</p>
       ${nav(o.cleared)}`;
@@ -97,13 +99,13 @@
       ${nav(!!p.exp)}`;
 
     if (o.step === 'routine') return `${stepsBar(4, 5)}<h1>Sua rotina</h1>
-      <fieldset class="field"><legend>Dias de musculação por semana</legend><div class="choices">${[2, 3, 4, 5, 6].map(n => choice('days', n, n + ' dias', p.days === n)).join('')}</div></fieldset>
+      <fieldset class="field"><legend>Dias de musculação por semana</legend><div class="choices days">${[2, 3, 4, 5, 6].map(n => choice('days', n, n, p.days === n)).join('')}</div></fieldset>
       <div class="field"><label for="minutes">Minutos de musculação por treino</label><select id="minutes" name="minutes" data-k="minutes">${[30, 40, 45, 50, 60, 75, 90].map(n => `<option value="${n}" ${p.minutes === n ? 'selected' : ''}>${n} minutos</option>`).join('')}</select></div>
-      <div class="field"><label for="cardio">Cardio depois do treino</label><select id="cardio" name="cardio" data-k="cardio">${[0, 10, 15, 20, 30, 45].map(n => `<option value="${n}" ${p.cardio === n ? 'selected' : ''}>${n ? n + ' minutos' : 'Sem cardio'}</option>`).join('')}</select></div>
       ${p.days >= 3 ? `<fieldset class="field"><legend>Divisão dos treinos</legend><div class="choices col">
         ${choice('split', 'auto', 'Recomendada', p.split !== 'abc', 'Cada músculo mais de uma vez por semana, quando os dias permitem')}
         ${choice('split', 'abc', 'ABC por músculo', p.split === 'abc', 'Peito e tríceps, costas e bíceps, pernas')}</div></fieldset>` : ''}
-      ${nav(true)}`;
+      ${root.Cardio.question(p)}
+      ${nav(root.Cardio.answered(p))}`;
 
     // local
     const level = E.effective(Object.assign({}, p, { screening: { status: o.cleared ? 'cleared' : 'ok' } })).level;
@@ -120,6 +122,17 @@
   }
 
   // ---------- ficha ----------
+  // Fichas já salvas guardam o aviso antigo: mostra com o texto novo.
+  const noteText = (n, plan) => { const m = /^No tempo escolhido, ficam abaixo da faixa: (.*)\. Aumentar os minutos ou os dias resolve\.$/.exec(n); return m ? E.lowNote(plan.days, plan.minutes, m[1].split(', ')) : n; };
+  const dayName = w => w.name.endsWith(' ' + w.id) ? w.name.slice(0, -w.id.length - 1) : w.name;
+  const shortRow = it => `<li class="plan-row"><span class="grow"><b>${esc(X.BY_ID[it.ex].name)}</b><span class="tags">${methodTags(it)}</span></span><span class="dose">${dose(it)}</span></li>`;
+  // A regra de parada vale para quase tudo: é dita uma vez, no alto.
+  function stopRule(plan) {
+    const count = {}; let total = 0;
+    plan.workouts.forEach(w => w.items.forEach(i => { if (!X.BY_ID[i.ex].timed) { count[i.rir] = (count[i.rir] || 0) + 1; total++; } }));
+    const r = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
+    return r > 0 ? `<p class="rule">${count[r] === total ? 'Em todas as séries' : 'Em quase todas as séries'}, pare quando ainda der para fazer mais ${Math.min(Number(r), 4)}.</p>` : '';
+  }
   function itemLine(it) {
     const ex = X.BY_ID[it.ex];
     return `<b>${esc(ex.name)}</b><div class="muted">${it.sets}×, ${range(it)}, descanso ${rest(it.rest)}. ${stopAt(ex, it.rir)}</div>
@@ -130,20 +143,22 @@
     const max = Math.max(16, ...rows.map(r => Math.max(r.sets, r.hi)));
     return `<div class="panel stack"><h3>Séries por músculo na semana</h3>${rows.map(r => `<div class="vol ${r.status === 'abaixo' ? 'low' : r.status === 'acima' ? 'high' : ''}">
       <span>${X.MUSCLES[r.m]}</span><span class="track" role="img" aria-label="${nf.format(r.sets)} séries, faixa de ${r.lo} a ${r.hi}: ${r.status === 'ok' ? 'na faixa' : r.status}"><span class="band" style="left:${r.lo / max * 100}%;width:${(r.hi - r.lo) / max * 100}%"></span><span class="bar" style="width:${Math.min(100, r.sets / max * 100)}%"></span></span><span>${nf.format(r.sets)}</span></div>`).join('')}
-      <p class="muted">A faixa verde é a meta do seu nível. Séries em músculo auxiliar contam como meia.</p></div>`;
+      <p class="muted">A faixa verde é a meta do seu nível.${rows.some(r => r.status === 'abaixo') ? ' Laranja: abaixo da meta.' : ''}${rows.some(r => r.status === 'acima') ? ' Rosa: acima da meta.' : ''} Séries em músculo auxiliar contam como meia.</p></div>`;
   }
 
   function preview(S) {
     const plan = S.preview.plan, profile = S.preview.profile;
     return `<h1>Sua ficha está pronta</h1>
       <p>${esc(plan.split)}, ${plan.days} dias por semana, nível ${plan.level}, ${E.INTENSITY[plan.intensity].toLowerCase()}. Objetivo: ${esc(goalText(profile).toLowerCase())}.</p>
+      ${stopRule(plan)}
       ${plan.changes && plan.changes.length ? `<div class="panel stack"><h3>O que mudou neste ciclo</h3><ul class="list">${plan.changes.map(c => `<li>${esc(c)}</li>`).join('')}</ul></div>` : ''}
-      ${plan.notes.map(n => `<div class="note">${esc(n)}</div>`).join('')}
-      ${plan.workouts.map(w => `<div class="panel"><div class="row between"><h2>Treino ${w.id}</h2><span class="muted">${E.estimateMinutes(w)} min${plan.cardio ? ' + ' + plan.cardio + ' de cardio' : ''}</span></div><p class="muted">${esc(w.name)}</p>
-        <ul class="list">${w.items.map(it => `<li>${itemLine(it)}</li>`).join('')}</ul></div>`).join('')}
-      ${volume(plan, profile)}
-      ${btn('plan-accept', 'Usar esta ficha', 'primary block big-btn')}
-      ${btn('plan-adjust', 'Ajustar respostas', 'quiet block')}`;
+      ${plan.notes.map(n => `<div class="note">${esc(noteText(n, plan))}</div>`).join('')}
+      ${plan.workouts.map((w, i) => `<details class="panel" ${i ? '' : 'open'}><summary><span><h3>Treino ${w.id}</h3><span class="muted">${esc(dayName(w))} · ${w.items.length} exercícios · ${E.estimateMinutes(w)} min</span></span></summary>
+        <ul class="list">${w.items.map(shortRow).join('')}</ul></details>`).join('')}
+      ${root.Cardio.prescription(S, profile, S.onb && S.onb.profile && S.onb.profile.cardioOn ? root.Cardio.planned(S.onb.profile, profile) : undefined)}
+      <details class="fold"><summary><span class="muted">Ver as séries por músculo</span></summary>${volume(plan, profile)}</details>
+      ${btn('plan-adjust', 'Ajustar respostas', 'quiet block')}
+      <div class="dock">${btn('plan-accept', 'Usar esta ficha', 'primary block big-btn')}</div>`;
   }
 
   // ---------- hoje ----------
@@ -176,52 +191,76 @@
     if (rv.planStalled && !deload && !offline && !(snooze.stall > E.today())) others.push(`<div class="note">Metade ou mais dos exercícios principais parou de evoluir. Pode ser hora de uma semana leve ou de um novo ciclo.<div class="row wrap actions">${btn('deload', 'Fazer semana leve', 'small')}${btn('new-cycle', 'Montar novo ciclo', 'small')}${btn('later', 'Agora não', 'small quiet', 'data-ex="_plan"')}</div></div>`);
     if (easeWeek && snooze.ease !== cycle.n) others.push(`<div class="note">Última semana do ciclo. É uma boa hora para uma semana leve.<div class="row wrap actions">${btn('deload', 'Fazer semana leve', 'small')}${btn('later', 'Agora não', 'small quiet', 'data-ex="_ease"')}</div></div>`);
     alerts.filter(a => a.kind !== 'dor').forEach(a => others.push(alertNote(a)));
-    return `<header class="row between"><h1>Hoje</h1><span class="tag">${stats.streak === 1 ? '1 semana seguida' : stats.streak + ' semanas seguidas'}</span></header>
-      <section class="panel stack week-panel" aria-label="Sua semana">${barbell(stats.plates)}
-        <div class="row between"><div><b class="big">${stats.done}</b> de ${stats.goal} treinos nesta semana</div>
-        <div class="week-dots" aria-hidden="true">${Array.from({ length: stats.goal }, (_, i) => `<i class="${i < stats.done ? 'on' : ''}"></i>`).join('')}</div></div>
-        <p class="muted">${weeksText(stats.plates)}${cycle.done ? '' : ` Ciclo ${cycle.n}, semana ${cycle.week} de ${cycle.total}${!waves ? '' : cycle.week === 1 ? ': adaptação, parando uma repetição antes do normal' : cycle.week === 5 ? ': semana mais puxada' : ''}.`}</p></section>
+    return `<header class="row between"><h1>Hoje</h1>${stats.streak ? `<span class="tag">${stats.streak === 1 ? '1 semana seguida' : stats.streak + ' semanas seguidas'}</span>` : ''}</header>
+      <section class="panel stack week-panel" aria-label="Sua semana">${barbell(stats.plates)}${root.Cardio.scene(S)}${root.Cardio.stats(S, stats)}
+        ${root.Cardio.on ? '' : `<div class="row between"><div><b class="big">${stats.done}</b> de ${stats.goal} treinos nesta semana</div>
+        <div class="week-dots" aria-hidden="true">${Array.from({ length: stats.goal }, (_, i) => `<i class="${i < stats.done ? 'on' : ''}"></i>`).join('')}</div></div>`}
+        <p class="muted">${weeksText(stats.plates)}${cycle.done ? '' : ` Ciclo ${cycle.n}, semana ${cycle.week} de ${cycle.total}${!waves ? '' : cycle.week === 1 ? ': semana de adaptação, pare uma repetição antes' : cycle.week === 5 ? ': semana mais puxada' : ''}.`}</p>${root.Cardio.on ? root.Cardio.action(S) : ''}</section>
       ${sum && !offline ? `<section class="panel stack"><h2>Ciclo ${cycle.n} concluído</h2><p>${sum.sessions} treinos registrados.${sum.gains.length ? ' Cargas que subiram:' : ''}</p>
         ${sum.gains.length ? `<ul class="list">${sum.gains.slice(0, 5).map(g => `<li class="row between"><span>${esc(X.BY_ID[g.ex].name)}</span><b>${nf.format(g.from)} → ${nf.format(g.to)} kg</b></li>`).join('')}</ul>` : ''}
         ${btn('new-cycle', 'Gerar próximo ciclo', 'primary block')}${btn('repeat-cycle', 'Repetir esta ficha por mais um ciclo', 'block')}</section>` : ''}
       ${gateNote ? `<div class="note bad">${gateNote[0]} ${offline ? '' : btn(gateNote[1], gateNote[2], 'small')}</div>` : ''}
       ${deload ? `<div class="note ok">Semana leve até ${fmtDate(plan.deloadUntil)}: menos séries e parando mais longe do limite. ${offline ? '' : btn('deload-end', 'Encerrar', 'small')}</div>` : ''}
-      ${S.active ? `<section class="active-card stack"><h2>Treino ${esc(S.active.workoutId)} em andamento</h2><p class="muted">${S.active.items.reduce((a, i) => a + i.sets.length, 0)} séries registradas. O treino só termina quando você tocar em Encerrar.</p>
+      ${S.active ? `<section class="active-card stack"><h2>Treino ${esc(S.active.workoutId)} em andamento</h2><p class="muted">${S.active.items.reduce((a, i) => a + i.sets.length, 0)} séries registradas. Ele continua aberto até você encerrar.</p>
           ${btn('resume', 'Continuar treino', 'primary block big-btn', gate === 'ok' ? '' : 'disabled')}${btn('discard', 'Descartar treino', 'quiet small')}</section>`
-        : `<section class="active-card stack"><div class="row between"><h2>Treino ${w.id}</h2><span class="muted">${E.estimateMinutes(w)} min${plan.cardio ? ' + ' + plan.cardio + ' de cardio' : ''}</span></div>
-          <p>${esc(w.name)}. ${w.items.length} exercícios.</p>
+        : `<section class="active-card stack"><div class="row between"><h2>Treino ${w.id}</h2><span class="muted">${E.estimateMinutes(w)} min</span></div>
+          <p>${esc(dayName(w))}. ${w.items.length} exercícios.</p>
           ${btn('start', 'Começar treino ' + w.id, 'primary block big-btn', w.items.length && gate === 'ok' ? `data-i="${next}"` : 'disabled')}
           <div class="row wrap"><span class="muted">Fazer outro:</span>${plan.workouts.map((x, i) => i === next ? '' : btn('pick', x.id, 'small', `data-i="${i}" aria-label="Escolher treino ${x.id}"`)).join('')}</div>
-          <details class="inside" data-open="today" ${S.open.has('today') ? 'open' : ''}><summary><span class="muted">Ver os exercícios</span></summary><ul class="list">${w.items.map(it => `<li>${itemLine(it)}</li>`).join('')}</ul></details></section>`}
+          <details class="inside" data-open="today" ${S.open.has('today') ? 'open' : ''}><summary><span class="muted">Ver os exercícios</span></summary><ul class="list">${w.items.map(shortRow).join('')}</ul></details></section>`}
+      ${root.Cardio.on ? '' : root.Cardio.action(S)}
       ${alerts.filter(a => a.kind === 'dor').map(alertNote).join('')}
       ${others[0] || ''}${others.length > 1 ? `<p class="muted more">${others.length === 2 ? 'Mais 1 aviso depois deste.' : 'Mais ' + (others.length - 1) + ' avisos depois deste.'}</p>` : ''}`;
   }
 
+  // ---------- abrindo com sinal ruim ----------
+  function loading(profile, plan, sessions, open) {
+    const stats = E.weekStats(sessions, plan.days), w = plan.workouts[E.nextWorkoutIndex(plan, sessions)];
+    return `<header class="row between"><h1>Hoje</h1></header>
+      <p class="note" role="status">Buscando sua conta. Enquanto isso, esta é a última cópia deste aparelho.</p>
+      <section class="panel stack week-panel">${barbell(stats.plates)}<div><b class="big">${stats.done}</b> de ${stats.goal} treinos nesta semana</div></section>
+      <section class="active-card stack"><h2>Treino ${w.id}</h2><p>${esc(dayName(w))}. ${w.items.length} exercícios.</p>
+        ${btn('', open ? 'Treino em andamento: aguarde' : 'Começar treino ' + w.id, 'primary block big-btn', 'disabled')}
+        <ul class="list">${w.items.map(shortRow).join('')}</ul></section>`;
+  }
+
   // ---------- treino ----------
-  const EFFORT = [[0, '0', 'nenhuma'], [1, '1', 'muito difícil'], [2, '2', 'difícil'], [3, '3', 'moderado'], [4, '4+', 'fácil']];
+  const EFFORT = [[0, '0', 'no limite'], [1, '1', 'muito difícil'], [2, '2', 'difícil'], [3, '3', 'moderado'], [4, '4+', 'fácil']];
   const EFFORT_TIMED = [[0, 'Limite'], [1, 'Difícil'], [2, 'Na medida'], [4, 'Fácil']];
   const clock = ms => { const t = Math.floor(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = String(t % 60).padStart(2, '0'); return h ? h + ':' + String(m).padStart(2, '0') + ':' + sec : m + ':' + sec; };
   const loadText = w => w ? nf.format(w) + ' kg × ' : '';
   function effortText(ex, rir) {
     if (rir === null || rir === undefined) return '';
     if (ex.timed) return (EFFORT_TIMED.find(e => e[0] >= rir) || EFFORT_TIMED[3])[1].toLowerCase();
-    return rir === 0 ? 'no limite' : 'dava mais ' + (rir >= 4 ? '4+' : rir);
+    return rir === 0 ? 'no limite' : 'dava mais ' + (rir >= 4 ? '4 ou mais' : rir);
   }
-  function doneLabel(ex, s) {
-    const e = effortText(ex, s.rir);
+  // Histórico: o esforço aparece uma vez por exercício; por série só se as respostas diferirem.
+  const sameEffort = (ex, sets) => { const all = sets.map(s => effortText(ex, s.rir)); return all.length && all.every(e => e === all[0]) ? all[0] : ''; };
+  function doneLabel(ex, s, quiet) {
+    const e = quiet ? '' : effortText(ex, s.rir);
     const extra = (s.stages || []).map(t => ' + ' + loadText(t.w) + t.r).join('');
     return loadText(s.w) + s.r + (ex.timed ? ' s' : ' reps') + (e ? ', ' + e : '') + extra;
   }
-  const liftedKg = a => Math.round(a.items.reduce((t, i) => { const x = X.BY_ID[i.ex], hands = x.eq === 'halter' && !x.uni ? 2 : 1; return t + i.sets.reduce((u, s) => u + (x.timed ? 0 : [s].concat(s.stages || []).reduce((v, st) => v + st.w * st.r * hands, 0)), 0); }, 0));
+  function effortLines(ex, sets) {
+    const e = sameEffort(ex, sets);
+    return (e ? '<b>' + e[0].toUpperCase() + e.slice(1) + '</b><br>' : '') + sets.map(s => doneLabel(ex, s, !!e)).join('<br>');
+  }
+  const liftedKg = a => Math.round(a.items.reduce((t, i) => { const x = X.BY_ID[i.ex], hands = x.eq === 'halter' && !x.one ? 2 : 1; return t + i.sets.reduce((u, s) => u + (x.timed ? 0 : [s].concat(s.stages || []).reduce((v, st) => v + st.w * st.r * hands, 0)), 0); }, 0));
+
+  // O que foi feito da última vez, junto da série: é a comparação que interessa na hora.
+  function lastTime(S) {
+    const it = S.active.items[S.active.idx], last = E.exposures(it.ex, S.sessions).filter(h => h.sets.length).pop();
+    return last ? `<p class="last-in"><span class="muted">Última vez, ${fmtDate(last.date)}</span><br><b>${last.sets.map(s => loadText(s.w) + s.r).join(' · ')}</b></p>` : '';
+  }
 
   // Formulário da série atual, igual nas duas visões.
   function entry(S) {
     const a = S.active, it = a.items[a.idx], ex = X.BY_ID[it.ex], d = S.input;
     const n = it.sets.length, total = it.planned, editing = S.editSet !== null;
     const stage = !editing && E.pendingStage(it, a.level);
-    if (n >= total && !editing && !stage) return `<h2>Exercício concluído</h2>${a.items.some(x => !x.skipped && x.sets.length < x.planned) ? btn('next', 'Próximo exercício', 'primary block big-btn') : btn('finish', 'Finalizar treino', 'primary block big-btn')}${btn('extra-set', 'Fazer mais uma série', 'quiet block')}${it.pain ? '' : btn('effort', effortOf(it) === null ? 'Marcar o esforço' : (ex.timed ? 'Esforço: ' + effortText(ex, effortOf(it)) : effortOf(it) === 0 ? 'Foi até o limite' : 'Dava para fazer mais ' + (effortOf(it) >= 4 ? '4 ou mais' : effortOf(it))) + '. Mudar', 'quiet block', 'data-k="effort"')}`;
+    if (n >= total && !editing && !stage) return `<h2>Exercício concluído</h2>${a.items.some(x => !x.skipped && x.sets.length < x.planned) ? btn('next', 'Próximo exercício', 'primary block big-btn') : btn('finish', 'Encerrar treino', 'primary block big-btn')}${btn('extra-set', 'Fazer mais uma série', 'quiet block')}${it.pain ? '' : btn('effort', effortOf(it) === null ? 'Marcar o esforço' : `<span>Esforço: ${effortText(ex, effortOf(it))}</span><span class="change">Mudar</span>`, 'quiet block effort-line', 'data-k="effort"')}`;
     const bodyweight = ex.eq === 'peso' || ex.eq === 'elas';
-    const perHand = ex.eq === 'halter' ? ' por halter' : ex.eq === 'barra' ? ' com a barra' : '';
+    const perHand = ex.eq === 'halter' ? (ex.one ? ' do halter' : ' por halter') : ex.eq === 'barra' ? ' com a barra' : '';
     const step = (name, label, value, unit) => `<div class="stepper"><label><span class="muted">${unit}</span><input type="number" inputmode="decimal" min="0" step="any" name="${name}" data-k="${name}" value="${value === null ? '' : value}" placeholder="0" aria-label="${label}"></label>
       <div>${btn('step', '−', '', `data-f="${name}" data-d="-1" aria-label="Diminuir ${label}"`)}${btn('step', '+', '', `data-f="${name}" data-d="1" aria-label="Aumentar ${label}"`)}</div></div>`;
     if (stage) {
@@ -235,6 +274,8 @@
     const sug = S.suggestion, k = Math.min(n, sug.reps.length - 1);
     const goal = !editing && !S.hint && sug.kind !== 'calibrar' ? `<span class="muted">Meta: ${loadText(sug.weights[k])}${sug.reps[k]}${ex.timed ? ' s' : ''}</span>` : '';
     return `<div class="row between"><h2>${editing ? 'Corrigir série ' + (S.editSet + 1) : 'Série ' + (n + 1) + ' de ' + total}</h2>${goal}</div>
+      ${lastTime(S)}
+      ${!S.hint && !editing && sug.note ? `<p class="muted">${esc(sug.note)}</p>` : ''}
       ${S.hint && !editing ? `<div class="note ok">${esc(S.hint)}</div>` : ''}
       ${sug.kind === 'calibrar' && n && !editing && !ex.timed && it.sets[n - 1].rir === null ? `<div class="feel" role="group" aria-label="Como ficou a carga da série anterior"><span class="muted">A carga ficou</span>${[[4, 'Leve'], [it.rir, 'Certa'], [0, 'Pesada']].map(([v, l]) => btn('load-feel', l, 'small', `data-v="${v}"`)).join('')}</div>` : ''}
       <div class="steppers">${bodyweight ? '' : step('w', 'carga', d.w, 'kg' + perHand)}${step('r', ex.timed ? 'segundos' : 'repetições', d.r, ex.timed ? 'segundos' : ex.uni ? 'reps de cada lado' : 'repetições')}</div>
@@ -242,21 +283,12 @@
       ${editing ? `<div class="grid2">${btn('cancel-edit', 'Cancelar', 'quiet')}${btn('del-set', 'Apagar série', 'danger')}</div>` : ''}`;
   }
 
-  // Antes do formulário: o que muda o que a pessoa vai fazer agora (dica de carga e aquecimento).
+  // Antes do formulário: o aquecimento. A dica de carga fica junto da "Última vez".
   function tip(S) {
-    const a = S.active, it = a.items[a.idx], sug = S.suggestion, editing = S.editSet !== null;
-    // Ajuste da série, correção, etapa de técnica ou exercício feito: a dica geral contradiria a tela.
-    const plain = !S.hint && !editing && !E.pendingStage(it, a.level) && it.sets.length < it.planned;
-    const warm = it.repMax <= 6 && !it.sets.length ? `<p class="muted"><b>Aqueça antes:</b> ${[[0.5, 8], [0.7, 5], [0.85, 3]].map(([f, r]) => sug.weights[0] ? nf.format(Math.round(sug.weights[0] * f)) + ' kg × ' + r : r + ' reps com ' + Math.round(f * 100) + '% da carga').join(', depois ')}. Estas séries não são registradas.</p>` : '';
-    return `${plain && sug.note ? `<p class="muted">${esc(sug.note)}</p>` : ''}${warm}`;
-  }
-  // Depois do formulário: o que já foi feito e a meta completa.
-  function history(S) {
     const a = S.active, it = a.items[a.idx], sug = S.suggestion;
-    const last = E.exposures(it.ex, S.sessions).filter(h => h.sets.length).pop();
-    return last ? `<div class="past"><div><span class="muted">Última vez, ${fmtDate(last.date)}</span><br>${last.sets.map(s => loadText(s.w) + s.r).join(' · ')}</div></div>` : '';
+    const warm = it.repMax <= 6 && !it.sets.length ? `<p class="muted"><b>Aqueça antes:</b> ${[[0.5, 8], [0.7, 5], [0.85, 3]].map(([f, r]) => sug.weights[0] ? nf.format(Math.round(sug.weights[0] * f)) + ' kg × ' + r : r + ' reps com ' + Math.round(f * 100) + '% da carga').join(', depois ')}. Estas séries não são registradas.</p>` : '';
+    return warm;
   }
-
   const tagsFor = (a, it) => {
     const type = E.groupType(it.ss);
     const mates = it.ss ? a.items.filter(o => o !== it && o.ss === it.ss).map(o => esc(X.BY_ID[o.ex].name)) : [];
@@ -275,7 +307,6 @@
       <div class="active-card stack">
         ${tip(S)}${entry(S)}
         ${it.sets.length ? `<div class="done-list">${it.sets.map((s, i) => `<button type="button" class="done-set" data-act="edit-set" data-x="${a.idx}" data-i="${i}" data-k="set${a.idx}-${i}" aria-label="Corrigir série ${i + 1}"><span>Série ${i + 1}</span><span>${doneLabel(ex, Object.assign({}, s, { rir: null }))}</span></button>`).join('')}</div>` : ''}</div>
-      ${history(S)}
       ${actionsGrid(it)}</div>`;
   }
 
@@ -292,7 +323,8 @@
     return `<div class="effort-ask">${list.map(i => {
       const it = S.active.items[i], ex = X.BY_ID[it.ex], cur = effortOf(it);
       const opts = ex.timed ? EFFORT_TIMED.map(([v, l]) => [v, '', l]) : EFFORT;
-      return `<fieldset class="ask" data-row="${i}"><legend><b>${esc(ex.name)}</b><span class="muted">${ex.timed ? 'Em média, como foi cada série?' : 'Quando parou, quantas repetições a mais conseguiria fazer? Responda pela média das séries.'}${it.sets.some(s => s.stages) ? ' Sem contar a técnica.' : ''}</span></legend>
+      const many = it.sets.length === 1 ? 'Na série feita.' : 'Na média das ' + it.sets.length + ' séries.';
+      return `<fieldset class="ask" data-row="${i}"><legend><b>${esc(ex.name)}</b><span class="muted">${ex.timed ? 'Em média, como foi cada série?' : many}${it.sets.some(s => s.stages) ? ' Sem contar a técnica.' : ''}</span></legend>
         <div class="chips ${ex.timed ? 'four' : ''}">${opts.map(([v, n, w]) => `<button type="button" class="chip" data-act="effort-pick" data-i="${i}" data-v="${v}" aria-pressed="${cur === v}">${n ? `<b>${n}</b>` : ''}<span>${w}</span></button>`).join('')}</div></fieldset>`;
     }).join('')}<p class="muted" data-rest></p></div>`;
   }
@@ -343,10 +375,11 @@
     const when = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(a.lastAt || a.startedAt));
     return `<h1>Você deixou um treino aberto</h1>
       <p>Treino ${esc(a.workoutId)}, ${p.done} de ${p.planned} séries. Última atividade: ${when}.</p>
-      ${sets ? btn('stale-save', 'Salvar como incompleto', 'primary block big-btn') : ''}
+      ${sets ? btn('stale-save', 'Encerrar treino', 'primary block big-btn') : ''}
       ${btn('stale-continue', 'Continuar treinando', (sets ? '' : 'primary ') + 'block big-btn')}
       ${btn('discard', 'Descartar treino', 'quiet block')}`;
   }
+
 
   function finish(S) {
     const a = S.active, p = E.progressOf(a);
@@ -354,10 +387,9 @@
     return `<div class="topbar">${btn('unfinish', 'Voltar ao treino', 'small quiet')}</div>
       <h1>Como foi o treino ${esc(a.workoutId)}?</h1>
       <p>${sets} ${sets === 1 ? 'série registrada' : 'séries registradas'}${mins ? ', ' + mins + ' min' : ''}.</p>
-      ${p.done < p.planned ? `<div class="note">Será salvo como incompleto: ${p.done} de ${p.planned} séries (${p.pct}%).${p.pct < 50 ? ' Abaixo da metade, não conta para a meta da semana.' : ''}</div>` : ''}
+      ${p.done < p.planned ? `<div class="note">Você fez ${p.done} de ${p.planned} séries.${p.pct < 50 ? ' Menos da metade não conta para a meta da semana.' : ''}</div>` : ''}
       <fieldset class="field"><legend>No geral, pareceu</legend><div class="choices">${[['leve', 'Leve'], ['certo', 'Na medida'], ['pesado', 'Pesado demais']].map(([k, v]) => choice('feel', k, v, a.feel === k)).join('')}</div></fieldset>
       <div class="panel"><label class="check"><input type="checkbox" name="badDay" data-k="badDay" ${a.badDay ? 'checked' : ''}> <span>Dormi mal ou estava indisposto<br><span class="muted">Este treino não conta para avaliar estagnação.</span></span></label></div>
-      <div class="field"><label for="cardioMin">Minutos de cardio feitos</label><input id="cardioMin" name="cardioMin" data-k="cardioMin" type="number" inputmode="numeric" min="0" max="300" value="${a.cardioMin}"></div>
       ${btn('save-session', 'Salvar treino', 'primary block big-btn', sets ? '' : 'disabled')}
       ${sets ? '' : '<p class="muted">Registre ao menos uma série para salvar.</p>'}
       ${btn('discard', 'Descartar treino', 'quiet block')}`;
@@ -369,9 +401,9 @@
   function plans(S) {
     const { plan, profile } = S;
     return `<h1>Sua ficha</h1>
-      <p>${esc(plan.split)}, ${plan.days} dias, ${plan.minutes} min${plan.cardio ? ' + ' + plan.cardio + ' de cardio' : ''}, nível ${plan.level}, ${E.INTENSITY[plan.intensity].toLowerCase()}.</p>
+      <p>${esc(plan.split)}, ${plan.days} dias, ${plan.minutes} min, nível ${plan.level}, ${E.INTENSITY[plan.intensity].toLowerCase()}.</p>
       ${plan.changes && plan.changes.length ? `<details class="panel" data-open="changes" ${S.open.has('changes') ? 'open' : ''}><summary><h3>O que mudou neste ciclo</h3></summary><ul class="list">${plan.changes.map(c => `<li>${esc(c)}</li>`).join('')}</ul></details>` : ''}
-      ${plan.notes.map(n => `<div class="note">${esc(n)}</div>`).join('')}
+      ${plan.notes.map(n => `<div class="note">${esc(noteText(n, plan))}</div>`).join('')}
       ${plan.workouts.map((w, wi) => {
         const editing = S.editW === wi;
         const rows = w.items.map((it, i) => editing ? `<li>${itemLine(it)}<div class="item-actions">
@@ -379,11 +411,12 @@
           ${it.method || ['bi', 'tri'].includes(E.groupType(it.ss)) ? btn('no-tech', 'Sem técnica', 'small', `data-w="${wi}" data-i="${i}"`) : ''}
           ${btn('swap-plan', 'Trocar', 'small', `data-w="${wi}" data-i="${i}"`)}${btn('remove', 'Remover', 'small quiet', `data-w="${wi}" data-i="${i}"`)}</div></li>`
           : `<li class="plan-row"><span class="grow"><b>${esc(X.BY_ID[it.ex].name)}</b><span class="tags">${methodTags(it)}</span></span><span class="dose">${dose(it)}</span></li>`).join('');
-        return `<details class="panel" data-open="w${wi}" ${S.open.has('w' + wi) ? 'open' : ''}><summary><span><h3>Treino ${w.id}: ${esc(w.name)}</h3><span class="muted">${w.items.length} exercícios, ${E.estimateMinutes(w)} min</span></span></summary>
+        return `<details class="panel" data-open="w${wi}" ${S.open.has('w' + wi) ? 'open' : ''}><summary><span><h3>Treino ${w.id}</h3><span class="muted">${esc(dayName(w))}, ${w.items.length} exercícios, ${E.estimateMinutes(w)} min</span></span></summary>
         <div class="edit-row">${btn('edit-w', editing ? 'Concluir edição' : 'Editar treino', 'small', `data-w="${wi}"`)}</div>
         <ul class="list">${rows}</ul>
         ${editing ? btn('add', 'Adicionar exercício', 'small', `data-w="${wi}"`) : ''}</details>`;
       }).join('')}
+      ${root.Cardio.prescription(S, profile)}
       ${volume(plan, profile)}
       <details class="panel"><summary><h3>O que são os métodos</h3></summary><ul class="list">
         <li><b>Super série</b><div class="muted">Dois exercícios de músculos opostos em sequência, com descanso só depois do segundo.</div></li>
@@ -426,7 +459,7 @@
     const last = points.length - 1;
     return `<div class="panel stack">${head}
       <p class="muted">${label}</p>
-      <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}: de ${nf.format(points[0].v)} em ${shortDate(points[0].date)} a ${nf.format(points[last].v)} em ${shortDate(points[last].date)}">
+      <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}: de ${nf.format(points[0].v)} em ${shortDate(points[0].date)} a ${nf.format(points[last].v)} em ${shortDate(points[last].date)}. Todos os valores estão em Ver em tabela.">
         ${grid}<path class="line" d="${path}"/>${dots}
         <text class="value" x="${x(last) + 9}" y="${y(points[last].v) + 4}">${nf.format(points[last].v)}</text>
         <text class="axis" x="${L}" y="${H - 6}">${shortDate(points[0].date)}</text><text class="axis" x="${W - R}" y="${H - 6}" text-anchor="end">${shortDate(points[last].date)}</text>
@@ -443,8 +476,8 @@
     }));
     const goal = E.volumeReport(S.plan, S.profile);
     const max = Math.max(16, ...goal.map(r => Math.max(r.hi, done[r.m] || 0)));
-    return `<div class="panel stack"><h3>Séries feitas por músculo nos últimos 7 dias</h3>${goal.map(r => { const v = done[r.m] || 0; return `<div class="vol"><span>${X.MUSCLES[r.m]}</span><span class="track" role="img" aria-label="${nf.format(v)} séries, meta de ${r.lo} a ${r.hi}"><span class="band" style="left:${r.lo / max * 100}%;width:${(r.hi - r.lo) / max * 100}%"></span><span class="bar" style="width:${Math.min(100, v / max * 100)}%"></span></span><span>${nf.format(v)}</span></div>`; }).join('')}
-      <p class="muted">A faixa verde é a meta semanal da sua ficha.</p></div>`;
+    return `<div class="panel stack"><h3>Séries feitas por músculo nos últimos 7 dias</h3>${goal.map(r => { const v = done[r.m] || 0; return `<div class="vol ${v < r.lo ? 'low' : ''}"><span>${X.MUSCLES[r.m]}</span><span class="track" role="img" aria-label="${nf.format(v)} séries, meta de ${r.lo} a ${r.hi}"><span class="band" style="left:${r.lo / max * 100}%;width:${(r.hi - r.lo) / max * 100}%"></span><span class="bar" style="width:${Math.min(100, v / max * 100)}%"></span></span><span>${nf.format(v)}</span></div>`; }).join('')}
+      <p class="muted">A faixa verde é a meta semanal da sua ficha. Laranja: abaixo da meta.</p></div>`;
   }
   function month(S) {
     const from = E.addDays(E.today(), -27), list = S.sessions.filter(s => s.date >= from), times = list.map(s => s.durationMin).filter(v => v > 0);
@@ -454,18 +487,20 @@
   const CHEV = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
   function progress(S) {
     const sessions = S.sessions.slice().sort((a, b) => b.date.localeCompare(a.date) || b.startedAt - a.startedAt);
-    if (!sessions.length) return `<h1>Evolução</h1><div class="panel stack"><p>Seu histórico aparece aqui depois do primeiro treino salvo.</p>${btn('go-today', 'Ver o treino de hoje', 'primary')}</div>`;
+    const first = `<div class="panel stack"><p>Seu histórico aparece aqui depois do primeiro treino salvo.</p>${btn('go-today', 'Ver o treino de hoje', 'primary')}</div>`;
+    if (!sessions.length) return `<h1>Evolução</h1>${first}${root.Cardio.log.length ? root.Cardio.chart(S) + `<div class="panel"><h3>Histórico</h3><ul class="list">${root.Cardio.log.slice().sort((a, b) => b.date.localeCompare(a.date) || b.startedAt - a.startedAt).slice(0, S.historyCount).map(root.Cardio.historyRow).join('')}</ul>${root.Cardio.log.length > S.historyCount ? btn('more', 'Mostrar mais', 'small') : ''}</div>` : ''}`;
     const stats = E.weekStats(S.sessions, S.plan.days);
     const best = Object.entries(E.records(S.sessions)).sort((a, b) => b[1].date.localeCompare(a[1].date));
     return `<h1>Evolução</h1>
       <div class="panel stack"><div class="row between"><div><b class="big">${sessions.length}</b><div class="muted">treinos</div></div><div><b class="big">${stats.plates}</b><div class="muted">semanas cumpridas</div></div><div><b class="big">${stats.streak}</b><div class="muted">em sequência</div></div></div>
       ${month(S)}</div>
       ${lineChart(S)}
+      ${root.Cardio.chart(S)}
       ${muscleSets(S)}
-      <div class="panel"><h3>Melhores marcas</h3><ul class="list">${best.slice(0, S.allRecords ? 999 : 8).map(([id, r]) => { const est = E.e1rm(r.w, r.r); return `<li><button type="button" class="done-set" style="border:0" data-act="exercise" data-ex="${id}"><span>${esc(X.BY_ID[id].name)}</span><span style="text-align:right">${r.w ? nf.format(r.w) + ' kg × ' : ''}${r.r}${est ? `<br><span class="muted">1RM estimado ${nf.format(est)} kg</span>` : ''}</span>${CHEV}</button></li>`; }).join('')}</ul>
+      <div class="panel"><h3>Melhores marcas</h3><ul class="list">${best.slice(0, S.allRecords ? 999 : 8).map(([id, r]) => `<li><button type="button" class="done-set" style="border:0" data-act="exercise" data-ex="${id}"><span>${esc(X.BY_ID[id].name)}</span><span style="text-align:right">${r.w ? nf.format(r.w) + ' kg × ' : ''}${r.r}</span>${CHEV}</button></li>`).join('')}</ul>
         ${best.length > 8 && !S.allRecords ? btn('all-records', 'Ver todas', 'small') : ''}</div>
-      <div class="panel"><h3>Histórico</h3><ul class="list">${sessions.slice(0, S.historyCount).map(s => `<li><button type="button" class="done-set" style="border:0" data-act="session" data-id="${esc(s.id)}"><span><b>Treino ${esc(s.workoutId)}</b> ${s.partial ? '<span class="tag">Incompleto</span>' : ''}<br><span class="muted">${fmtDate(s.date)}${s.durationMin ? ', ' + s.durationMin + ' min' : ''}</span></span><span>${s.items.reduce((a, i) => a + i.sets.length, 0)} séries</span>${CHEV}</button></li>`).join('')}</ul>
-        ${sessions.length > S.historyCount ? btn('more', 'Mostrar mais', 'small') : ''}</div>`;
+      <div class="panel"><h3>Histórico</h3><ul class="list">${sessions.map(s => [s.date, s]).concat(root.Cardio.log.map(c => [c.date, c])).sort((a, b) => b[0].localeCompare(a[0]) || b[1].startedAt - a[1].startedAt).slice(0, S.historyCount).map(([, s]) => s.min ? root.Cardio.historyRow(s) : `<li><button type="button" class="done-set" style="border:0" data-act="session" data-id="${esc(s.id)}"><span><b>Treino ${esc(s.workoutId)}</b> ${s.partial ? '<span class="tag">Incompleto</span>' : ''}<br><span class="muted">${fmtDate(s.date)}${s.durationMin ? ', ' + s.durationMin + ' min' : ''}</span></span><span>${s.items.reduce((a, i) => a + i.sets.length, 0)} séries</span>${CHEV}</button></li>`).join('')}</ul>
+        ${sessions.length + root.Cardio.log.length > S.historyCount ? btn('more', 'Mostrar mais', 'small') : ''}</div>`;
   }
 
   // ---------- medalhas ----------
@@ -496,10 +531,17 @@
       ${next ? `<button type="button" class="panel next" data-act="medal" data-id="${next}" data-k="medal-next" data-rise><span class="ring"><svg viewBox="0 0 96 96" aria-hidden="true"><circle cx="48" cy="48" r="45"/><circle class="go" data-ring cx="48" cy="48" r="45" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - st.progress[next][0] / st.progress[next][1])}"/></svg><span>${A.coin(next, { locked: true })}</span></span>
         <span class="grow"><span class="muted">Próxima</span><br><b class="next-name">${A.BY_ID[next].name}</b><br><span class="muted">${progressText(next, st.progress[next])}</span></span>${CHEV}</button>` : ''}
       ${got.length ? `<section class="panel stack" data-rise><h3>Conquistadas</h3><div class="shelf">${got.map(id => cell(id)).join('')}</div></section>` : ''}
-      ${locked.length ? `<section class="panel stack" data-rise><h3>Ainda por vir</h3><div class="shelf">${locked.map(id => cell(id, true)).join('')}</div></section>` : ''}`;
+      ${locked.length ? `<section class="panel stack" data-rise><h3>Ainda por vir</h3><div class="shelf">${locked.map(id => cell(id, true)).join('')}</div></section>` : ''}
+      ${root.Cardio.medals(S, medalDate)}`;
+  }
+  // A medalha em destaque na aba: a última conquistada.
+  function latestMedal(S) {
+    const earned = S.medals && S.medals.earned;
+    const id = earned && root.Art.MEDALS.map(m => m.id).filter(i => earned[i]).sort((a, b) => earned[b].localeCompare(earned[a]) || E.MEDAL_RANK.indexOf(b) - E.MEDAL_RANK.indexOf(a))[0];
+    return id ? { id, date: medalDate(earned[id]) } : null;
   }
   function medalDetail(S, id) {
-    const A = root.Art, m = A.BY_ID[id], st = status(S), date = S.medals ? S.medals.earned[id] : st.earned[id], [have, need] = st.progress[id];
+    const A = root.Art, m = A.BY_ID[id], own = A.CARDIO_MEDALS.includes(m), st = own ? root.Cardio.medalStatus(S) : status(S), date = !own && S.medals ? S.medals.earned[id] : st.earned[id], [have, need] = st.progress[id];
     return `<div class="detail" role="dialog" aria-modal="true" aria-label="${m.name}">
       ${date ? `<div class="drag">${A.coin3d(id, medalDate(date))}</div>` : `<div class="flat">${A.coin(id, { locked: true, detail: true })}</div>`}
       <h2>${m.name}</h2><p>${m.text}</p>
@@ -514,7 +556,7 @@
     return `<div class="cele" role="dialog" aria-modal="true" aria-label="${title}: ${ids.map(i => A.BY_ID[i].name).join(', ')}">
       <div class="beam"></div>
       <p class="kicker">${title}</p>
-      ${A.coin3d(main, medalDate(S.medals.earned[main]))}
+      ${A.coin3d(main, medalDate((S.medals && S.medals.earned[main]) || root.Cardio.medalStatus(S).earned[main]))}
       <h2>${m.name}</h2><p class="line">${m.text}</p>
       ${rest.length ? `<ul class="others">${rest.map(i => `<li><span class="coin">${A.coin(i)}</span><small>${A.BY_ID[i].name}</small></li>`).join('')}</ul>` : ''}
       <button type="button" class="btn primary block big-btn" data-act="layer-close">Continuar</button>
@@ -526,9 +568,10 @@
     const p = S.profile;
     return `<h1>Você</h1>
       <div class="panel stack"><h3>Preferências</h3>
-        <dl class="prefs">${[['Objetivo', goalText(p)], ['Experiência', E.EXPERIENCE[p.exp]], ['Dias por semana', p.days], ['Tempo de musculação', p.minutes + ' min'], ['Cardio', p.cardio ? p.cardio + ' min' : 'Sem cardio'], ['Equipamento', E.EQUIPMENT[p.equip].label]].map(([k, val]) => `<div><dt>${k}</dt><dd>${esc(val)}</dd></div>`).join('')}</dl>
+        <dl class="prefs">${[['Objetivo', goalText(p)], ['Experiência', E.EXPERIENCE[p.exp]], ['Dias por semana', p.days], ['Tempo de musculação', p.minutes + ' min'], ['Equipamento', E.EQUIPMENT[p.equip].label]].map(([k, val]) => `<div><dt>${k}</dt><dd>${esc(val)}</dd></div>`).join('')}</dl>
         ${btn('new-plan', 'Mudar e gerar nova ficha', 'block')}${btn('redo-screening', 'Refazer a triagem', 'quiet block')}</div>
       ${E.effective(p).level >= 3 && p.screening.status === 'ok' ? `<div class="panel"><label class="check"><input type="checkbox" data-change="methods" data-k="use-methods" ${p.methods !== false ? 'checked' : ''}> <span>Usar técnicas avançadas nos treinos<br><span class="muted">Desligado, os treinos saem só com séries normais.</span></span></label></div>` : ''}
+      ${root.Cardio.settings(S)}
       <div class="panel stack"><h3>Menor aumento de carga</h3><p class="muted">Quanto sobe em cada equipamento da sua academia, em kg.</p>
         ${[['maq', 'Máquinas'], ['cabo', 'Polias'], ['halter', 'Halteres'], ['barra', 'Barra']].map(([k, label]) => `<div class="row between"><label for="step-${k}">${label}</label><input id="step-${k}" data-k="step-${k}" data-change="step" data-eq="${k}" type="number" inputmode="decimal" min="0.5" max="20" step="0.5" value="${p.steps[k]}" style="width:100px"></div>`).join('')}</div>
       ${p.avoid.length ? `<div class="panel"><h3>Exercícios que você tirou</h3><ul class="list">${p.avoid.map(id => `<li class="row between"><span>${esc(X.BY_ID[id].name)}</span>${btn('unavoid', 'Voltar a usar', 'small', `data-ex="${id}"`)}</li>`).join('')}</ul></div>` : ''}
@@ -549,5 +592,5 @@
   };
   const tabs = current => `<nav class="tabs" aria-label="Principal"><div>${[['hoje', 'Hoje'], ['fichas', 'Ficha'], ['evolucao', 'Evolução'], ['medalhas', 'Medalhas'], ['voce', 'Você']].map(([k, v]) => `<a href="#${k}" ${current === k ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>${v}</a>`).join('')}</div></nav>`;
 
-  root.Views = { workoutList, effortAsk, liftedKg, medals, medalDetail, celebration, esc, nf, fmtDate, rest, btn, choice, barbell, onboarding, preview, today, workout, plans, progress, you, tabs, doneLabel, range, QUESTIONS, screeningDone, clock, stale };
+  root.Views = { medalDate, workoutList, effortAsk, liftedKg, medals, medalDetail, celebration, esc, nf, fmtDate, rest, btn, choice, barbell, onboarding, preview, today, workout, plans, progress, you, tabs, doneLabel, range, QUESTIONS, screeningDone, clock, stale, effortLines, missingText, latestMedal, loading };
 })(window);

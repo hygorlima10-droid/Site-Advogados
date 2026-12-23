@@ -29,12 +29,22 @@
     if (!uid) return null;
     LS = 'anilha.v1.u.' + uid + '.'; db = null; offline = true;
     const cache = local.get('cache'), active = local.get('active');
-    if (!cache || !cache.profile || !cache.plan || !active) { offline = false; return null; }
+    if (!cache || !cache.profile || !cache.plan || !(active || local.get('cardioDraft'))) { offline = false; return null; }
     const sessions = (cache.sessions || []).concat((local.get('pending') || []).filter(p => !(cache.sessions || []).some(s => s.id === p.id)));
-    return { profile: cache.profile, plan: cache.plan, active, sessions, medals: cache.medals };
+    return { profile: cache.profile, plan: cache.plan, active, sessions, medals: cache.medals, cardio: cache.cardio && withPending(cache.cardio) };
+  }
+  // Registros de cardio que ainda não chegaram à conta.
+  const withPending = c => ({ state: c.state, log: c.log.concat((local.get('pendingCardio') || []).filter(p => !c.log.some(x => x.id === p.id))) });
+
+  // A cópia desta mesma pessoa, sem mudar nada: serve só para mostrar enquanto a conta não responde.
+  function peek() {
+    const cache = local.get('cache');
+    if (!cache || !cache.profile || !cache.plan) return null;
+    const sessions = (cache.sessions || []).concat((local.get('pending') || []).filter(p => !(cache.sessions || []).some(s => s.id === p.id)));
+    return { profile: cache.profile, plan: cache.plan, sessions, active: local.get('active'), cardio: cache.cardio && withPending(cache.cardio) };
   }
 
-  async function init(errorHandler, localOnly) {
+  async function init(errorHandler, localOnly, early) {
     onError = errorHandler || onError;
     offline = false; db = null; LS = 'anilha.v1.';
     const claude = root.claude;
@@ -47,7 +57,13 @@
       db = d; base = 'data/users/' + uid; LS = 'anilha.v1.u.' + uid + '.';
       try { localStorage.setItem(LAST, uid); } catch (e) { /* sem armazenamento local */ }
     }
-    return load();
+    const job = load();
+    if (db && early) {
+      // Só depois de saber quem é a pessoa, e só se a conta demorar.
+      const t = setTimeout(() => { const copy = peek(); if (copy) early(copy); }, 1500);
+      job.then(() => clearTimeout(t), () => clearTimeout(t));
+    }
+    return job;
   }
 
   async function readDoc(name) {
@@ -56,14 +72,24 @@
     return snap.exists ? clone(snap.data()) : null;
   }
   const sessionsRef = () => db.collection(base + '/log/sessions');
+  const cardioRef = () => db.collection(base + '/log/cardio');
+  // null = a conta não respondeu: o cardio fica indisponível e nada é gravado por cima.
+  async function loadCardio() {
+    try {
+      const [state, snap] = await Promise.all([readDoc('cardio'), timeout(cardioRef().orderBy('date', 'desc').limit(1000).get(), 12000)]);
+      if (snap.empty && snap.metadata && snap.metadata.fromCache) return null;
+      return { state, log: snap.docs.map(d => clone(d.data())) };
+    } catch (e) { return null; }
+  }
 
   async function load() {
-    if (!db) return { profile: local.get('profile'), plan: local.get('plan'), active: local.get('active'), sessions: local.get('sessions') || [], medals: local.get('medals') };
+    if (!db) return { profile: local.get('profile'), plan: local.get('plan'), active: local.get('active'), sessions: local.get('sessions') || [], medals: local.get('medals'), cardio: { state: local.get('cardio'), log: local.get('cardioLog') || [] } };
     // Falha ao ler as medalhas não trava o app: ficam desconhecidas e nada é gravado por cima.
-    const [profile, plan, active, snap, medals] = await Promise.all([
+    const [profile, plan, active, snap, medals, cardio] = await Promise.all([
       readDoc('profile'), readDoc('plan'), readDoc('active'),
       timeout(sessionsRef().orderBy('date', 'desc').limit(1000).get(), 15000),
-      readDoc('medals').catch(() => undefined)
+      readDoc('medals').catch(() => undefined),
+      loadCardio()
     ]);
     if (snap.empty && snap.metadata && snap.metadata.fromCache) throw new Error('unconfirmed');
     const sessions = snap.docs.map(d => clone(d.data()));
@@ -79,8 +105,11 @@
     const cleared = local.get('cleared') || 0;
     if (draft && (sessions.some(s => s.id === draft.id) || (draft.updatedAt || 0) <= cleared)) draft = null;
     const kept = medals === undefined ? (local.get('cache') || {}).medals : medals;
-    local.set('cache', { profile, plan, medals: kept, sessions: sessions.slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 60) });
-    return { profile, plan, active: draft, sessions, medals };
+    if (cardio) for (const c of local.get('pendingCardio') || []) { if (cardio.log.some(x => x.id === c.id)) dropPending(c.id); else { cardio.log.push(c); saveCardio(c); } }
+    const keptCardio = cardio || (local.get('cache') || {}).cardio;
+    local.set('cache', { profile, plan, medals: kept, cardio: keptCardio, sessions: sessions.slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 60) });
+    // Sem resposta da conta, vale a última cópia deste aparelho; sem cópia, o cardio fica indisponível.
+    return { profile, plan, active: draft, sessions, medals, cardio: cardio || (keptCardio ? withPending(keptCardio) : null) };
   }
 
   function write(path, run) {
@@ -167,16 +196,60 @@
     keep(c => { c.sessions = (c.sessions || []).filter(s => s.id !== id); });
     return write('s/' + id, () => sessionsRef().doc(id).delete());
   }
+  // ---------- cardio ----------
+  // Fila, cópia e documentos próprios: um registro de cardio nunca entra em log/sessions.
+  const keepCardio = change => keep(c => { c.cardio = c.cardio || { state: null, log: [] }; change(c.cardio); });
+  function saveCardioState(state) {
+    const data = clone(state);
+    if (offline) return Promise.resolve(false);
+    if (!db) return Promise.resolve(local.set('cardio', data));
+    keepCardio(c => { c.state = data; });
+    return write('cardio', () => db.doc(base + '/cardio').set(data));
+  }
+  async function readCardioState() {
+    if (offline) throw new Error('offline');
+    return db ? readDoc('cardio') : local.get('cardio');
+  }
+  const dropPending = id => local.set('pendingCardio', (local.get('pendingCardio') || []).filter(c => c.id !== id));
+  async function saveCardio(entry) {
+    const data = clone(entry);
+    if (!db && !offline) return local.set('cardioLog', (local.get('cardioLog') || []).filter(c => c.id !== data.id).concat(data));
+    dropPending(data.id);
+    const kept = local.set('pendingCardio', (local.get('pendingCardio') || []).concat(data));
+    if (offline) return kept;
+    keepCardio(c => { c.log = c.log.filter(x => x.id !== data.id).concat(data); });
+    const done = await write('c/' + data.id, () => cardioRef().doc(data.id).set(data));
+    if (done) dropPending(data.id);
+    return done;
+  }
+  async function deleteCardio(id) {
+    dropPending(id);
+    if (offline) return false;
+    if (!db) return local.set('cardioLog', (local.get('cardioLog') || []).filter(c => c.id !== id));
+    keepCardio(c => { c.log = c.log.filter(x => x.id !== id); });
+    return write('c/' + id, () => cardioRef().doc(id).delete());
+  }
+  // O cronômetro em andamento fica só neste aparelho: recarregar a página não perde tempo.
+  const cardioDraft = () => local.get('cardioDraft');
+  // Ajustes do cardio ainda não confirmados na conta.
+  const cardioUnsaved = () => local.get('cardioUnsaved');
+  const saveCardioUnsaved = s => local.set('cardioUnsaved', clone(s));
+  const saveCardioDraft = d => local.set('cardioDraft', clone(d));
+
   async function deleteAll(sessions) {
-    ['profile', 'plan', 'active', 'medals', 'seen', 'sessions', 'pending', 'cache', 'cleared'].forEach(k => local.set(k, null));
+    const unsent = (local.get('pendingCardio') || []).concat(((local.get('cache') || {}).cardio || {}).log || []).map(c => c.id);
+    ['profile', 'plan', 'active', 'medals', 'seen', 'sessions', 'pending', 'cache', 'cleared', 'cardio', 'cardioLog', 'cardioDraft', 'pendingCardio', 'cardioUnsaved'].forEach(k => local.set(k, null));
     if (!db) return true;
     let ok = true;
     const snap = await timeout(sessionsRef().limit(1000).get(), 15000);
     const ids = new Set(snap.docs.map(d => d.id).concat(sessions.map(s => s.id)));
     for (const id of ids) ok = (await write('s/' + id, () => sessionsRef().doc(id).delete())) && ok;
-    for (const name of ['profile', 'plan', 'active', 'medals']) ok = (await write(name, () => db.doc(base + '/' + name).delete())) && ok;
+    const cardio = await timeout(cardioRef().limit(1000).get(), 15000);
+    for (const id of new Set(cardio.docs.map(d => d.id).concat(unsent))) ok = (await write('c/' + id, () => cardioRef().doc(id).delete())) && ok;
+    // O perfil sai por último: se a conexão cair no meio, o app reabre no questionário ou na ficha, nunca pela metade.
+    for (const name of ['cardio', 'medals', 'active', 'plan', 'profile']) ok = (await write(name, () => db.doc(base + '/' + name).delete())) && ok;
     return ok;
   }
 
-  root.Store = { init, initOffline, retry, mode, saveProfile, savePlan, saveMedals, readMedals, seenMedals, rememberSeen, saveActive, saveSession, deleteSession, deleteAll, downloads: () => downloads };
+  root.Store = { init, initOffline, retry, mode, saveProfile, savePlan, saveMedals, readMedals, seenMedals, rememberSeen, saveActive, saveSession, deleteSession, saveCardio, deleteCardio, saveCardioState, readCardioState, cardioDraft, saveCardioDraft, cardioUnsaved, saveCardioUnsaved, deleteAll, downloads: () => downloads };
 })(window);
