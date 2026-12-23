@@ -14,7 +14,7 @@
   const S = {
     ready: false, mode: 'local', profile: null, plan: null, sessions: [], active: null,
     tab: 'hoje', inWorkout: false, onb: null, preview: null,
-    input: { w: null, r: 10, rir: null }, hint: '', autoSet: null, stale: false, editSet: null, suggestion: null, pick: null,
+    input: { w: null, r: 10, rir: null }, hint: '', autoSet: null, stale: false, editSet: null, backTo: null, suggestion: null, pick: null,
     medals: null, dismissed: new Set(), open: new Set(), historyCount: 10, allRecords: false, editW: null, chartEx: '', chartPoint: null
   };
 
@@ -94,6 +94,7 @@
     // Mantém abertos os treinos que estavam abertos na aba Ficha.
     $app.querySelectorAll('details[data-open]').forEach(d => d.open ? S.open.add(d.dataset.open) : S.open.delete(d.dataset.open));
     const active = document.activeElement, key = active && active.dataset ? active.dataset.k : null;
+    const fills = [...$app.querySelectorAll('.progress s')].map(n => Number(n.dataset.p));
     let html = null;
     if (S.preview) html = V.preview(S);
     else if (S.onb) html = V.onboarding(S);
@@ -106,6 +107,8 @@
       document.body.classList.remove('paged');
       $app.innerHTML = `<main id="main" class="page full">${html}</main>`;
       if (opts.top) window.scrollTo(0, 0);
+      nameInHeader();
+      window.Motion.dashes($app.querySelectorAll('.progress s'), fills);
     } else {
       if (!paged()) buildPager();
       else {
@@ -189,6 +192,7 @@
   let toastTimer = 0, toastAction = null;
   function toast(text, label, action, ms = 5000) {
     clearTimeout(toastTimer);
+    $toast.dataset.keep = ms ? '' : '1';
     toastAction = action || null;
     $toast.innerHTML = `<span>${esc(text)}</span>${label ? `<button type="button" class="btn small" data-act="toast-action">${esc(label)}</button>` : ''}`;
     $toast.classList.toggle('top', S.inWorkout);
@@ -197,22 +201,25 @@
   }
   const saveError = () => toast('Não foi possível salvar. Verifique a conexão.', 'Tentar de novo', () => Store.retry(), 0);
 
-  let sheetReturn = null, sheetHandler = null;
+  let sheetReturn = null, sheetHandler = null, sheetClosed = null;
   function openSheet(title, body, handler) {
     if (!$sheet.firstChild) sheetReturn = document.activeElement;
     $toast.hidden = true; // o aviso não pode cobrir os botões da folha
-    sheetHandler = handler || null;
+    sheetHandler = handler || null; sheetClosed = null;
     $sheet.innerHTML = `<div class="scrim" data-act="sheet-bg"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="row between"><h2 id="sheet-title">${esc(title)}</h2>${btn('sheet-close', 'Fechar', 'small quiet')}</div>${body}</div></div>`;
     $app.inert = true;
+    if (!window.CSSStartingStyleRule) window.Motion.rise($sheet.querySelector('.sheet')); // iOS antigo não anima a entrada pelo CSS
     $sheet.querySelector('[data-act="sheet-close"]').focus();
   }
   function closeSheet() {
     const scrim = $sheet.firstChild;
     if (!scrim) return;
     $app.inert = false; sheetHandler = null;
+    const after = sheetClosed; sheetClosed = null;
     scrim.classList.add('closing');
-    setTimeout(() => { if ($sheet.firstChild === scrim) { $sheet.innerHTML = ''; maybeCelebrate(); } }, 210);
+    setTimeout(() => { if ($sheet.firstChild === scrim) { $sheet.innerHTML = ''; maybeCelebrate(); maybeAsk(); } }, 210);
     if (sheetReturn && document.contains(sheetReturn)) sheetReturn.focus({ preventScroll: true });
+    if (after) after();
   }
   const confirmSheet = (title, text, label, yes) => openSheet(title, `<p>${esc(text)}</p>${btn('confirm-yes', label, 'danger block')}`, act => { if (act === 'confirm-yes') { closeSheet(); yes(); } });
 
@@ -310,6 +317,7 @@
     }) : null;
     if (adj) { w = adj.w; S.hint = adj.note; if (adj.dir) S.autoSet = { w: adj.w, dir: adj.dir }; }
     S.input = { w, r: S.suggestion.reps[i], rir: null };
+    S.prepared = { w, r: S.input.r };
     if (E.pendingStage(it, a.level)) {
       const last = it.sets[n - 1];
       S.hint = ''; S.autoSet = null;
@@ -323,16 +331,12 @@
     return E.stageLoad(it.method, done.length ? done[done.length - 1].w : last.w, step);
   }
 
-  // Na visão do treino inteiro, rola até o exercício atual em vez de voltar ao topo.
-  function showCurrent() {
-    if (S.active.view === 'focus') { render({ top: true }); return clearRest(); }
-    render();
-    const card = $app.querySelector('.ex-card.current');
-    if (!card) return;
-    card.scrollIntoView({ block: 'start' });
-    card.querySelector('.ex-title').focus({ preventScroll: true });
-    clearRest();
+  function showCurrent() { render({ top: true }); clearRest(); maybeAsk(); }
+  function nameInHeader() {
+    const head = $app.querySelector('.wk-head'), h = $app.querySelector('.exercise h1');
+    if (head && h) head.classList.toggle('named', h.getBoundingClientRect().bottom < head.getBoundingClientRect().bottom);
   }
+  window.addEventListener('scroll', nameInHeader, { passive: true });
   // Com o descanso rodando, rola o suficiente para "Concluir série" ficar acima do cronômetro.
   function clearRest() {
     const bar = $app.querySelector('.timer'), log = $app.querySelector('[data-act="log"]');
@@ -341,9 +345,11 @@
     if (over > 0) window.scrollBy(0, over);
   }
   function goTo(i) {
-    const a = S.active;
+    const a = S.active, was = a.idx;
+    S.backTo = null;
     a.idx = Math.max(0, Math.min(a.items.length - 1, i));
     prepare(); saveDraft(); showCurrent();
+    if (a.idx !== was) window.Motion.nextExercise($app.querySelector('.exercise'), a.idx < was ? -1 : 1);
   }
   function checkStale() {
     if (!S.active || S.active.finishing || !E.isStale(S.active)) return false;
@@ -385,19 +391,17 @@
     const w = bodyweight ? 0 : Number(S.input.w);
     if (!(r > 0)) return toast(ex.timed ? 'Informe os segundos.' : 'Informe as repetições.');
     if (!bodyweight && !(w > 0)) return toast('Informe a carga em kg.');
-    if (S.input.rir === null) {
-      const field = $app.querySelector('.effort');
-      if (field) { field.classList.add('missing'); field.scrollIntoView({ block: 'center' }); }
-      return toast('Marque o esforço para concluir a série.');
-    }
     $toast.hidden = true;
-    const set = { w: Math.min(1000, w), r: Math.min(600, r), rir: S.input.rir };
+    const prior = S.editSet !== null ? it.sets[S.editSet] : it.asked ? it.sets[it.sets.length - 1] : null; // série extra herda
+    const set = { w: Math.min(1000, w), r: Math.min(600, r), rir: prior ? prior.rir : null };
     if (S.editSet !== null) {
       const old = it.sets[S.editSet];
       if (old.at) set.at = old.at;
       if (old.auto && old.w === set.w) set.auto = old.auto;
       if (old.stages) set.stages = old.stages;
-      it.sets[S.editSet] = set; prepare(); saveDraft(); return render();
+      it.sets[S.editSet] = set;
+      if (S.backTo !== null) return goTo(S.backTo);
+      prepare(); saveDraft(); return render();
     }
     set.at = Date.now();
     if (S.autoSet && S.autoSet.w === set.w) set.auto = S.autoSet.dir;
@@ -405,7 +409,7 @@
     const row = 'set' + a.idx + '-' + (it.sets.length - 1), from = a.idx;
     const celebrateSet = () => {
       window.Motion.setDone($app.querySelector(`[data-k="${row}"]`));
-      if (a.idx !== from) window.Motion.nextExercise($app.querySelector('.ex-card.current'));
+      if (a.idx === from && S.hint) window.Motion.loadChanged($app.querySelector('.exercise'));
     };
     if (!it.sets.some(x => x.stages)) it.techDone = false;
     let without = '';
@@ -420,6 +424,52 @@
     advance();
     celebrateSet();
     if (without) toast(without);
+    maybeAsk();
+  }
+
+  // Esforço: perguntado quando o exercício (ou o grupo) termina.
+  function due(it) {
+    const a = S.active, over = x => x.skipped || x.sets.length >= x.planned;
+    if (it.asked || it.pain || !it.sets.length || !it.sets.some(s => s.rir === null) || E.pendingStage(it, a.level)) return false;
+    return it.ss ? a.items.filter(o => o.ss === it.ss).every(over) : over(it);
+  }
+  let askTimer = 0;
+  function maybeAsk() {
+    clearTimeout(askTimer);
+    if (!S.active || !S.active.items.some(due)) return;
+    askTimer = setTimeout(() => {
+      const a = S.active;
+      if (!a || a.finishing || !S.inWorkout || S.editSet !== null || $sheet.firstChild || $layer.firstChild || $rest.querySelector('.rest-full:not(.leaving)')) return;
+      const list = a.items.map((it, i) => due(it) ? i : -1).filter(i => i >= 0);
+      if (list.length) openEffort(list);
+    }, 450); // a série registrada aparece antes da pergunta
+  }
+  function openEffort(list, { again = false, then = null } = {}) {
+    const a = S.active, left = new Set(list);
+    openSheet('Como foi?', V.effortAsk(S, list), (act, el) => {
+      if (act !== 'effort-pick') return;
+      const i = Number(el.dataset.i), v = Number(el.dataset.v), it = a.items[i];
+      it.sets.forEach(s => { if (again || s.rir === null) s.rir = v; }); // o que já foi registrado fica
+      it.asked = true;
+      el.parentNode.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', c === el));
+      window.Motion.tap(el);
+      left.delete(i);
+      saveDraft();
+      if (left.size) return;
+      const sheet = $sheet.firstChild;
+      setTimeout(() => {
+        if ($sheet.firstChild !== sheet || S.active !== a) return;
+        if (i === a.idx && S.editSet === null) prepare();
+        render(); closeSheet(); drawTimer();
+      }, 180);
+    });
+    sheetClosed = () => { // fechar sem responder também conta: não insiste
+      list.forEach(i => { a.items[i].asked = true; });
+      saveDraft();
+      if (then) setTimeout(() => { if (S.active === a && S.inWorkout && !a.finishing && !$sheet.firstChild) then(); }, 230);
+    };
+    window.Motion.stagger($sheet.querySelectorAll('.chip'));
+    drawTimer();
   }
 
   // Depois de uma série: próximo do grupo, próximo exercício ou próxima série, com o descanso certo.
@@ -461,6 +511,7 @@
       prepare(); saveDraft(); return showForm();
     }
     it.techDone = true; advance();
+    maybeAsk();
   }
 
   function markPain() {
@@ -494,7 +545,10 @@
     const a = S.active, it = a.items[a.idx];
     it.skipped = true; a.restEndsAt = 0;
     const nx = nextPending(a.idx);
-    if (nx >= 0) goTo(nx); else { saveDraft(); render(); askFinish(); }
+    if (nx >= 0) { goTo(nx); return maybeAsk(); }
+    saveDraft(); render();
+    const list = a.items.map((x, i) => due(x) ? i : -1).filter(i => i >= 0);
+    if (list.length) openEffort(list, { then: askFinish }); else askFinish();
   }
 
   let saving = false;
@@ -542,26 +596,148 @@
   }
 
   // ---------- cronômetro ----------
-  let timerShown = false;
+  // ---------- descanso ----------
+  // Um relógio por vez: enquanto o descanso corre, o tempo do treino sai de cena (e continua contando).
+  let timerShown = false, resting = false, closing = 0, audio = null, awake = null;
+  const $rest = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'rest' }));
+  const clockText = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  const dial = cls => `<div class="dial ${cls}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><circle class="arc" cx="32" cy="32" r="28"/></svg><b data-t role="timer" aria-label="Descanso restante"></b></div>`;
+  const adjust = cls => btn('rest-adj', '−15', cls, 'data-d="-15" aria-label="Menos 15 segundos"') + btn('rest-adj', '+15', cls, 'data-d="15" aria-label="Mais 15 segundos"');
+
+  // Som: preferência deste aparelho. O áudio só toca se for liberado dentro de um toque.
+  const soundOn = () => { try { return localStorage.getItem('anilha.sound') !== 'off'; } catch (e) { return true; } };
+  function unlockSound() {
+    try { const A = window.AudioContext || window.webkitAudioContext; if (!A) return; audio = audio || new A(); if (audio.state !== 'running') audio.resume(); } catch (e) { /* sem áudio */ }
+  }
+  function beep() {
+    window.__beeps = (window.__beeps || 0) + 1;
+    if (!soundOn() || !audio || audio.state !== 'running') return; // bipe atrasado confunde mais que ajuda
+    try {
+      [0, .22, .44].forEach((at, i) => {
+        const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
+        o.frequency.value = i === 2 ? 1320 : 990;
+        g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.35, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .16);
+        o.connect(g).connect(audio.destination); o.start(t); o.stop(t + .18);
+      });
+    } catch (e) { /* sem áudio */ }
+  }
+  const speaker = () => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/>${soundOn() ? '<path d="M17 8.5a5 5 0 010 7M19.5 6a9 9 0 010 12"/>' : '<path d="M17 9l5 6M22 9l-5 6"/>'}</svg>`;
+  // Tela acesa durante o descanso, onde o aparelho permitir.
+  function keepAwake(on) {
+    if (!on) { if (awake) { awake.release().catch(() => {}); awake = null; } return; }
+    if (awake || !navigator.wakeLock || document.hidden) return;
+    const lock = navigator.wakeLock.request('screen');
+    awake = { release: () => lock.then(l => l.release()) };
+    lock.then(l => l.addEventListener('release', () => { awake = null; }), () => { /* não permitido */ });
+  }
+
+  // Tela cheia só em descanso de verdade: nunca nos 15 s do rest-pause nem com etapa de técnica para anotar.
+  const fits = a => a.restTotal >= 30 && !a.restCompact && !E.pendingStage(a.items[a.idx], a.level);
+  function wantsFull(a) {
+    return fits(a) && S.editSet === null && !$sheet.firstChild && !$layer.firstChild && Date.now() - (a.restEndsAt - a.restTotal * 1000) >= 700;
+  }
+  function upNext(a) {
+    const it = a.items[a.idx], ex = X.BY_ID[it.ex], group = it.ss ? a.items.filter(o => o.ss === it.ss) : [it];
+    const load = S.input.w ? V.nf.format(S.input.w) + ' kg × ' : '';
+    return `<div class="panel up"><span class="muted">A seguir</span><b>${group.map(o => esc(X.BY_ID[o.ex].name)).join(' + ')}</b><span>${group.length > 1 ? esc(ex.name) + ': ' : ''}série ${Math.min(it.sets.length + 1, it.planned)} de ${it.planned} · ${load}${S.input.r}${ex.timed ? ' s' : ' reps'}</span></div>`;
+  }
+  function openRest(a) {
+    clearTimeout(closing);
+    $rest.innerHTML = `<div class="rest-full" role="dialog" aria-modal="true" aria-labelledby="rest-title">
+      <button type="button" class="sound" data-act="rest-sound" aria-pressed="${soundOn()}" aria-label="Som no fim do descanso">${speaker()}</button>
+      <h2 class="kicker" id="rest-title" tabindex="-1">Descanso</h2>${dial('huge')}<p class="late" role="status"></p>${upNext(a)}
+      <div class="row adj">${adjust('big-btn')}</div>
+      <button type="button" class="btn block big-btn main" data-act="rest-stop">Pular descanso</button>
+      <div class="row more-rest">${btn('rest-tuck', 'Ver o treino', 'quiet')}${btn('rest-fix', 'Corrigir série', 'quiet')}</div></div>`;
+    $app.inert = true;
+    if (!$toast.dataset.keep) $toast.hidden = true; // um erro de gravação continua à vista
+    const el = $rest.firstElementChild;
+    el.querySelector('#rest-title').focus({ preventScroll: true });
+    if (window.Motion.reduced()) return;
+    const out = 'cubic-bezier(.23,1,.32,1)';
+    el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: out });
+    el.querySelector('.dial').animate([{ transform: 'translate(-30vw,36vh) scale(.26)' }, { transform: 'none' }], { duration: 480, easing: 'cubic-bezier(.32,.72,0,1)' });
+    [...el.querySelectorAll('.kicker,.up,.adj,.main,.more-rest')].forEach((n, i) => n.animate([{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], { duration: 320, delay: 140 + i * 45, easing: out, fill: 'backwards' }));
+  }
+  function closeRest() {
+    const el = $rest.firstElementChild;
+    if (!el || el.classList.contains('leaving')) return;
+    el.classList.add('leaving');
+    maybeAsk();
+    $app.inert = !!($sheet.firstChild || $layer.firstChild);
+    const log = $app.querySelector('[data-act="log"]');
+    if (log && !$app.inert) log.focus({ preventScroll: true });
+    if (window.Motion.reduced()) { $rest.innerHTML = ''; return; }
+    el.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(28px)' }], { duration: 200, easing: 'cubic-bezier(.32,.72,0,1)', fill: 'forwards' });
+    closing = setTimeout(() => { $rest.innerHTML = ''; }, 230);
+  }
+  // O relógio do treino sai e volta; o nome do treino ocupa o centro enquanto isso.
+  function hideClock(on) {
+    const box = $app.querySelector('.wk-time');
+    if (box) {
+      const changed = on !== resting;
+      box.classList.toggle('resting', on);
+      if (changed && !window.Motion.reduced()) box.querySelector('b').animate(on
+        ? [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-12px) scale(.9)' }]
+        : [{ opacity: 0, transform: 'translateY(-12px) scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.23,1,.32,1)' });
+    }
+    resting = on;
+  }
+  // Fim do descanso: fica na tela até a pessoa tocar, contando há quanto tempo acabou.
+  function showDone(a, over) {
+    const el = $rest.querySelector('.rest-full:not(.leaving)');
+    if (!el.classList.contains('done')) {
+      el.classList.add('done');
+      el.querySelector('.kicker').textContent = 'Hora da série';
+      el.querySelectorAll('.adj,.more-rest [data-act="rest-fix"]').forEach(n => n.remove());
+      const main = el.querySelector('.main');
+      main.textContent = 'Começar série'; main.classList.add('primary');
+      el.querySelector('[data-t]').textContent = '0:00';
+      el.querySelector('.arc').style.strokeDashoffset = 0;
+    }
+    el.querySelector('.late').textContent = over >= 5 ? 'Terminou há ' + clockText(over) : '';
+  }
+  function alertEnd(a) {
+    if (a.rang === a.restEndsAt) return;
+    a.rang = a.restEndsAt;
+    beep();
+    try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) { /* sem vibração */ }
+  }
   function drawTimer() {
     const slot = document.getElementById('timer-slot');
     const a = S.active;
-    if (!slot || !a || !a.restEndsAt) { timerShown = false; if (slot) slot.innerHTML = ''; return; }
-    const left = Math.max(0, Math.ceil((a.restEndsAt - Date.now()) / 1000));
-    if (left === 0) {
-      a.restEndsAt = 0; timerShown = false; slot.innerHTML = '';
-      try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) { /* sem vibração */ }
-      toast('Descanso terminado.');
+    if (!slot || !a || !a.restEndsAt) {
+      timerShown = false; if (slot) slot.innerHTML = '';
+      hideClock(false); keepAwake(false); closeRest();
       return;
     }
-    const text = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+    const left = Math.max(0, Math.ceil((a.restEndsAt - Date.now()) / 1000));
+    let open = $rest.querySelector('.rest-full:not(.leaving)');
+    if (left === 0) {
+      alertEnd(a); keepAwake(false); slot.innerHTML = '';
+      const wait = $sheet.querySelector('[data-rest]');
+      if (wait) { wait.textContent = 'Descanso terminado. Hora da série.'; return; }
+      if (!open && wantsFull(a)) { openRest(a); open = $rest.firstElementChild; }
+      if (open) { hideClock(true); timerShown = true; return showDone(a, Math.floor((Date.now() - a.restEndsAt) / 1000)); }
+      a.restEndsAt = 0; timerShown = false; hideClock(false); saveDraft();
+      return toast('Descanso terminado.');
+    }
     const frac = Math.min(1, left / Math.max(1, a.restTotal));
     if (!slot.firstChild) {
-      slot.innerHTML = `<div class="timer"><div class="dial"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><circle class="arc" cx="32" cy="32" r="28"/></svg><b data-t></b></div><span class="label">Descanso</span><div class="row">${btn('rest-adj', '−15', 'small', 'data-d="-15" aria-label="Menos 15 segundos"')}${btn('rest-adj', '+15', 'small', 'data-d="15" aria-label="Mais 15 segundos"')}${btn('rest-stop', 'Pular', 'small quiet', 'aria-label="Pular descanso"')}</div></div>`;
+      slot.innerHTML = `<div class="timer"><button type="button" class="open" data-act="rest-full" aria-label="Ampliar o descanso">${dial('')}<span class="label">Descanso</span></button><div class="row">${adjust('small')}${btn('rest-stop', 'Pular', 'small quiet', 'aria-label="Pular descanso"')}</div></div>`;
       slot.style.display = 'contents';
     }
-    slot.querySelector('[data-t]').textContent = text;
-    slot.querySelector('.arc').style.strokeDashoffset = 175.93 * (1 - frac);
+    hideClock(true); keepAwake(true);
+    if (!open && wantsFull(a)) openRest(a);
+    [slot, $rest].forEach(root => {
+      const t = root.querySelector('[data-t]'), arc = root.querySelector('.arc');
+      if (t) t.textContent = clockText(left);
+      if (arc) arc.style.strokeDashoffset = 175.93 * (1 - frac);
+    });
+    const inSheet = $sheet.querySelector('[data-rest]');
+    if (inSheet) inSheet.textContent = 'Descanso: ' + clockText(left);
+    const big = $rest.querySelector('.rest-full');
+    if (big) big.classList.toggle('last', left <= 3);
     timerShown = true;
   }
   setInterval(() => {
@@ -679,7 +855,7 @@
       persistPlan(); render({ top: true }); toast('Novo ciclo iniciado com a mesma ficha.');
     },
     stage: logStage,
-    'stage-skip': () => { S.active.items[S.active.idx].techDone = true; advance(); },
+    'stage-skip': () => { S.active.items[S.active.idx].techDone = true; advance(); maybeAsk(); },
     point: el => { S.chartPoint = Number(el.dataset.i); render(); },
     'no-tech': el => {
       const items = S.plan.workouts[el.dataset.w].items, it = items[el.dataset.i], group = it.ss;
@@ -708,16 +884,21 @@
       if (checkStale()) return render({ top: true });
       S.inWorkout = true; S.active.minimized = false; prepare(); saveDraft(); showCurrent();
     },
-    leave: () => { S.inWorkout = false; S.active.minimized = true; saveDraft(); render({ top: true }); },
+    leave: () => { S.inWorkout = false; S.active.minimized = true; S.backTo = null; saveDraft(); render({ top: true }); },
     discard: () => confirmSheet('Descartar treino', 'As séries deste treino serão apagadas.', 'Descartar', () => { S.active = null; S.inWorkout = false; S.stale = false; Store.saveActive(null); render({ top: true }); }),
-    view: el => { S.active.view = el.dataset.f === 'focus' ? 'focus' : 'all'; saveDraft(); showCurrent(); },
+    list: () => openSheet('Treino ' + S.active.workoutId, V.workoutList(S), (act, el) => {
+      if (act === 'pick-finish') { closeSheet(); return askFinish(); }
+      if (act !== 'pick') return;
+      const i = Number(el.dataset.i);
+      closeSheet();
+      if (i !== S.active.idx || S.editSet !== null) goTo(i);
+    }),
     'stale-continue': () => { if (blockedNow()) return; closePause(); prepare(); saveDraft(); showCurrent(); },
     'stale-save': () => { closePause(); S.active.finishing = true; S.active.restEndsAt = 0; Store.saveActive(S.active); render({ top: true }); },
     reconnect: () => boot({}),
-    goto: el => { const i = Number(el.dataset.i); if (i !== S.active.idx || S.editSet !== null) goTo(i); },
     next: () => { const n = nextPending(S.active.idx); goTo(n >= 0 ? n : S.active.idx + 1); },
     finish: askFinish,
-    unfinish: () => { if (E.isStale(S.active)) closePause(); S.active.finishing = false; prepare(); saveDraft(); render({ top: true }); },
+    unfinish: () => { if (E.isStale(S.active)) closePause(); S.active.finishing = false; prepare(); saveDraft(); render({ top: true }); maybeAsk(); },
     'save-session': saveSession,
     step: el => {
       const f = el.dataset.f, it = S.active.items[S.active.idx], ex = X.BY_ID[it.ex];
@@ -725,7 +906,7 @@
       const next = Math.max(0, Math.round(((Number(S.input[f]) || 0) + Number(el.dataset.d) * size) * 100) / 100);
       S.input[f] = next;
       const field = $app.querySelector(`input[name="${f}"]`);
-      if (field) field.value = next;
+      if (field) { field.value = next; window.Motion.nudge(field, Number(el.dataset.d)); }
     },
     log: logSet,
     'edit-set': el => {
@@ -736,8 +917,15 @@
       const form = $app.querySelector('[data-act="log"]');
       if (form) form.scrollIntoView({ block: 'center' });
     },
-    'cancel-edit': () => { prepare(); render(); },
-    'del-set': () => { const it = S.active.items[S.active.idx]; it.sets.splice(S.editSet, 1); if (!it.sets.some(x => x.stages)) it.techDone = false; prepare(); saveDraft(); render(); },
+    'cancel-edit': () => { if (S.backTo !== null) return goTo(S.backTo); prepare(); render(); },
+    'del-set': () => { const it = S.active.items[S.active.idx]; it.sets.splice(S.editSet, 1); if (!it.sets.some(x => x.stages)) it.techDone = false; if (!it.sets.length) it.asked = false; prepare(); saveDraft(); render(); },
+    effort: () => openEffort([S.active.idx], { again: true }),
+    'load-feel': el => { const it = S.active.items[S.active.idx]; it.sets[it.sets.length - 1].rir = Number(el.dataset.v); saveDraft();
+      const now = { ...S.input }, was = S.prepared || {};
+      prepare();
+      if (now.w !== was.w) S.input.w = now.w;
+      if (now.r !== was.r) S.input.r = now.r;
+      render(); window.Motion.loadChanged($app.querySelector('.exercise')); },
     'extra-set': () => { const it = S.active.items[S.active.idx]; it.planned = Math.min(6, it.planned + 1); prepare(); saveDraft(); render(); },
     skip,
     tip: () => { const ex = X.BY_ID[S.active.items[S.active.idx].ex]; openSheet(ex.name, `<p>${esc(ex.tip)}</p><p class="muted">Amplitude completa e sem dor. Controle a descida.</p>`); },
@@ -746,8 +934,25 @@
       const a = S.active, it = a.items[a.idx];
       exerciseChoices('Trocar hoje', E.alternatives(it.ex, S.profile, a.items.map(i => i.ex)), id => swapNow(id, false));
     },
-    'rest-adj': el => { const a = S.active; a.restEndsAt += Number(el.dataset.d) * 1000; a.restTotal = Math.max(1, a.restTotal + Number(el.dataset.d)); if (a.restEndsAt < Date.now()) a.restEndsAt = 0; saveDraft(); drawTimer(); },
+    'rest-adj': el => { const a = S.active; a.restEndsAt = Math.max(Date.now(), a.restEndsAt + Number(el.dataset.d) * 1000); a.restTotal = Math.max(1, a.restTotal + Number(el.dataset.d)); saveDraft(); drawTimer(); },
     'rest-stop': () => { S.active.restEndsAt = 0; saveDraft(); drawTimer(); },
+    'rest-tuck': () => {
+      S.active.restCompact = true;
+      if (S.active.restEndsAt <= Date.now()) S.active.restEndsAt = 0;
+      saveDraft(); closeRest(); drawTimer(); clearRest();
+    },
+    'rest-full': () => { S.active.restCompact = false; saveDraft(); openRest(S.active); drawTimer(); },
+    'rest-fix': () => {
+      let last = null;
+      S.active.items.forEach((it, x) => it.sets.forEach((set, i) => { if (!last || (set.at || 0) > last.at) last = { x, i, at: set.at || 0 }; }));
+      closeRest();
+      S.backTo = last && last.x !== S.active.idx ? S.active.idx : null;
+      if (last) actions['edit-set']({ dataset: { x: last.x, i: last.i } });
+    },
+    'rest-sound': el => {
+      try { localStorage.setItem('anilha.sound', soundOn() ? 'off' : 'on'); } catch (e) { /* sem armazenamento */ }
+      unlockSound(); el.innerHTML = speaker(); el.setAttribute('aria-pressed', soundOn()); if (soundOn() && audio) audio.resume().then(beep, () => {});
+    },
 
     sets: el => {
       const items = S.plan.workouts[el.dataset.w].items, it = items[el.dataset.i];
@@ -818,6 +1023,7 @@
   };
 
   document.addEventListener('click', ev => {
+    if (S.inWorkout) unlockSound();
     const link = ev.target.closest('.tabs a');
     if (link) { ev.preventDefault(); return go(link.getAttribute('href').slice(1)); }
     const el = ev.target.closest('[data-act]');
@@ -856,7 +1062,6 @@
       return render();
     }
     if (S.active) {
-      if (name === 'rir') { S.input.rir = Number(value); const f = el.closest('.effort'); if (f) f.classList.remove('missing'); return; }
       if (name === 'w' || name === 'r') { S.input[name] = value === '' ? null : Number(value.replace(',', '.')); return; }
       if (name === 'feel') { S.active.feel = value; saveDraft(); return; }
       if (name === 'badDay') { S.active.badDay = checked; saveDraft(); return; }
@@ -878,9 +1083,9 @@
     if (el.name !== 'w' && el.name !== 'r') onField(el);
   });
   document.addEventListener('keydown', ev => {
-    const top = $layer.firstChild ? $layer : $sheet.firstChild ? $sheet : null;
+    const top = $layer.firstChild ? $layer : $sheet.firstChild ? $sheet : $rest.firstChild ? $rest : null;
     if (!top) return;
-    if (ev.key === 'Escape') return top === $layer ? closeLayer() : closeSheet();
+    if (ev.key === 'Escape') return top === $layer ? closeLayer() : top === $rest ? actions['rest-tuck']() : closeSheet();
     if (ev.key === 'Tab') {
       const f = [...top.querySelectorAll('button:not(:disabled),input,textarea,select')];
       const first = f[0], last = f[f.length - 1];
@@ -932,6 +1137,7 @@
     // Fechar o app não encerra o treino: reabre direto nele, a menos que a pessoa tenha saído de propósito.
     if (S.active && !S.onb && E.canTrain(S.profile, S.plan) === 'ok' && !checkStale() && !S.active.minimized) { S.inWorkout = true; prepare(); }
     render();
+    maybeAsk(); // pergunta que ficou sem resposta antes de o app fechar
   }
 
   const hot = window.claude && window.claude.hot;

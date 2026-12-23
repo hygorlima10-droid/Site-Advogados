@@ -54,4 +54,8 @@ const flat = days.map(d => exp(d, [{ w: 40, r: 10, rir: 1 }, { w: 40, r: 10, rir
 ok(E.isStalled(item, flat), 'parado continua sendo estagnação');
 const prog = E.progressOf({ items: [{ planned: 3, replaced: true, sets: [{}] }, { planned: 3, sets: [{}] }, { planned: 4, sets: [] }] });
 ok(prog.done === 2 && prog.planned === 7, 'conta igual à da semana');
+// esforço só é perguntado no fim do exercício: sem ele, só repetições abaixo da faixa mudam a carga
+ok(next({ w: 50, r: 7, rir: null }).w === 45, 'abaixo da faixa baixa sem perguntar');
+ok(next({ w: 50, r: 8, rir: null }) === null && next({ w: 50, r: 12, rir: null }) === null, 'sem esforço não sobe nem mexe na faixa');
+ok(E.cleanActive({ id: 'a1', date: '2026-12-23', planId: 'p', workoutId: 'A', startedAt: 1, items: [{ ex, planned: 3, repMin: 8, repMax: 12, asked: true, sets: [{ w: 50, r: 10, rir: null }] }] }).items[0].asked === true, 'pergunta já feita sobrevive ao recarregar');
 console.log(n, 'verificações,', fail, 'falhas');

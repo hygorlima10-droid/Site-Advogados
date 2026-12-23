@@ -583,7 +583,7 @@
     if (eff.methods) n.push('Bi set, tri set, drop set e rest-pause entram da semana 2 à 5 do ciclo, em exercícios com pelo menos 3 treinos sem dor.');
     if (eff.level === 4 && !eff.cleared && !(profile.priority || []).length) n.push('No nível 4, escolha até 2 músculos prioritários para receberem de 12 a 20 séries.');
     if (eff.level === 4 && profile.days < 4) n.push('No nível 4, 4 dias ou mais por semana aproveitam melhor o volume.');
-    if (eff.cleared) n.push('Como houve um alerta na triagem, a ficha fica em intensidade leve, com pelo menos 3 repetições de sobra e sem métodos avançados.');
+    if (eff.cleared) n.push('Como houve um alerta na triagem, a ficha fica em intensidade leve, parando quando ainda daria para fazer pelo menos mais 3 repetições, e sem métodos avançados.');
     if (eff.level === 1 && (profile.goal1 === 'forca' || profile.goal2 === 'forca')) n.push('Séries pesadas de 3 a 6 repetições entram no nível 2. Antes disso, o foco é aprender os movimentos.');
     if (wantsStrength(profile, eff) && !plan.workouts.some(w => w.items.some(i => i.repMax <= 6))) n.push('Séries pesadas de 3 a 6 repetições pedem barra ou máquinas. Com o equipamento escolhido, os exercícios principais ficam de 8 a 12.');
     if (eff.level === 1 && profile.days >= 5) n.push('Para quem está começando ou voltando, 3 ou 4 dias costumam bastar. Com ' + profile.days + ' dias, respeite ao menos um dia de descanso.');
@@ -667,10 +667,12 @@
   // Ajuste para a próxima série a partir do esforço da que acabou.
   function nextSet({ item, setIndex, set, step, calibrating, noRaise, raised }) {
     const ex = X.BY_ID[item.ex];
-    if (ex.timed || !(set.w > 0) || !(step > 0) || set.rir === null || set.rir === undefined) return null;
+    if (ex.timed || !(set.w > 0) || !(step > 0)) return null;
+    const unknown = set.rir === null || set.rir === undefined; // o esforço só é perguntado no fim do exercício
     const at = list => list[Math.min(setIndex, list.length - 1)];
     const floor = at(floors(item)), ceil = at(ceilings(item)), kg = w => String(w).replace('.', ',') + ' kg';
-    if (set.rir === 0) {
+    if (unknown && set.r >= floor) return null;
+    if (set.rir === 0 || unknown) {
       if (set.r >= floor) return { w: set.w, dir: 0, note: 'Chegou ao limite dentro da faixa. Mantenha a carga e descanse 30 a 60 s a mais.' };
       const steps = floor - set.r >= 3 ? Math.max(1, Math.round(set.w * 0.1 / step)) : 1;
       const w = round2(set.w - steps * step);
@@ -680,7 +682,7 @@
     if (noRaise || !easy) return null;
     const w = round2(set.w + step);
     if (calibrating) return set.r >= floor ? { w, dir: 1, note: 'Ficou fácil. Suba para ' + kg(w) + ' até achar a sua carga.' } : null;
-    if (!raised && set.r >= ceil && step / set.w <= 0.1 + 1e-9) return { w, dir: 1, note: 'Sobrou bastante no topo da faixa. Suba para ' + kg(w) + '.' };
+    if (!raised && set.r >= ceil && step / set.w <= 0.1 + 1e-9) return { w, dir: 1, note: 'Você ainda tinha folga no topo da faixa. Suba para ' + kg(w) + '.' };
     return null;
   }
 
@@ -714,7 +716,7 @@
     const unit = ex.timed ? 'segundos' : 'repetições';
     if (!usable.length) return {
       kind: 'calibrar', weights: Array(item.sets).fill(null), reps: floor.slice(),
-      note: ex.timed ? 'Primeira vez: segure com boa postura e anote o tempo.' : 'Primeira vez: comece leve e ajuste até sobrar cerca de ' + item.rir + ' repetições. Essa carga vira o seu ponto de partida.'
+      note: ex.timed ? 'Primeira vez: segure com boa postura e anote o tempo.' : 'Primeira vez: comece leve e ajuste até parar quando ainda conseguiria fazer mais ' + item.rir + '. Essa carga vira o seu ponto de partida.'
     };
     const last = usable[usable.length - 1];
     // Se a carga mudou no meio do exercício, parte-se da carga usada em mais séries.
@@ -725,7 +727,7 @@
     const weights = Array.from({ length: item.sets }, (_, i) => prevW(i));
     const prevR = Array.from({ length: item.sets }, (_, i) => i < same.length ? same[i].r : floor[i]);
     const res = (kind, w, reps, note) => ({ kind, weights: w, reps, note });
-    if (ctx.deload) return res('deload', weights, floor.slice(), 'Semana leve: mesma carga, menos séries e mais repetições de sobra.');
+    if (ctx.deload) return res('deload', weights, floor.slice(), 'Semana leve: mesma carga, menos séries e parando mais longe do limite.');
     if (last.repMin !== item.repMin || last.repMax !== item.repMax) return res('faixa', weights, floor.slice(), 'A faixa de ' + unit + ' mudou. Ajuste a carga para caber nela.');
     const latest = history[history.length - 1];
     if (latest.pain) return res('dor', weights, floor.slice(), 'Houve dor da última vez: não aumente a carga. Se incomodar de novo, troque o exercício.');
@@ -819,9 +821,9 @@
     const sum = h => h.sets.reduce((a, s) => a + s.r, 0) / h.sets.length;
     const falling = recent.length === 3 && sum(recent[1]) <= sum(recent[0]) * 0.9 && sum(recent[2]) <= sum(recent[1]) * 0.9;
     if (fatigued(sessions) || falling) return { kind: 'fadiga', text: 'Há sinais de cansaço acumulado. Uma semana leve costuma destravar mais do que forçar.', actions: ['deload'] };
-    if (!X.BY_ID[item.ex].timed && rirs.length && rirs.reduce((a, b) => a + b, 0) / rirs.length > item.rir + 1) return { kind: 'esforco', text: 'Ainda sobram muitas repetições. Chegue mais perto do alvo de ' + item.rir + ' de sobra.' };
+    if (!X.BY_ID[item.ex].timed && rirs.length && rirs.reduce((a, b) => a + b, 0) / rirs.length > item.rir + 1) return { kind: 'esforco', text: 'Você ainda está parando com muita folga. O alvo é parar quando daria para fazer só mais ' + item.rir + '.' };
     if (profile.deficit) return { kind: 'deficit', text: 'Em dieta para perder peso, manter a carga já é um bom resultado.' + (profile.exp === 'retorno' ? ' Como você está voltando, ainda dá para buscar uma repetição a mais.' : '') };
-    if (!rirs.length) return { kind: 'perguntar', text: 'Para sugerir o próximo passo, marque quantas repetições sobram em cada série nos próximos treinos.' };
+    if (!rirs.length) return { kind: 'perguntar', text: 'Para sugerir o próximo passo, responda como foi o exercício quando ele terminar, nos próximos treinos.' };
     const actions = [];
     if (item.sets < 4 && planSessions.length) {
       const trial = JSON.parse(JSON.stringify(plan));
@@ -1067,7 +1069,7 @@
     for (const i of d.items) {
       if (!i || !known(i.ex) || !Array.isArray(i.sets)) return null;
       const item = cleanItem(Object.assign({}, i, { sets: i.planned }));
-      Object.assign(item, { planned: Math.round(num(i.planned, 1, 6, 3)), sets: i.sets.slice(0, 12).map(cleanSet), pain: !!i.pain, skipped: !!i.skipped, replaced: !!i.replaced, techDone: !!i.techDone, arr: str(i.arr, 4) });
+      Object.assign(item, { planned: Math.round(num(i.planned, 1, 6, 3)), sets: i.sets.slice(0, 12).map(cleanSet), pain: !!i.pain, skipped: !!i.skipped, replaced: !!i.replaced, techDone: !!i.techDone, asked: !!i.asked, arr: str(i.arr, 4) });
       if (i.pos >= 0) item.pos = Math.round(num(i.pos, 0, 30, 0));
       if (METHOD_NAMES[i.held]) { item.held = i.held; item.hold = ['off', 'week', 'history'].includes(i.hold) ? i.hold : 'off'; }
       items.push(item);
@@ -1076,7 +1078,7 @@
     return {
       swapped: arr(d.swapped).filter(known).slice(0, 20), week: Math.round(num(d.week, 1, 6, 1)), level: Math.round(num(d.level, 1, 4, 1)),
       id: d.id, planId: idOk(d.planId) ? d.planId : '', workoutId: str(d.workoutId, 2), workoutName: str(d.workoutName, 60), date: d.date, startedAt, deload: !!d.deload, items,
-      idx: Math.round(num(d.idx, 0, items.length - 1, 0)), restEndsAt: num(d.restEndsAt, 0, 9e15, 0), restTotal: num(d.restTotal, 0, 900, 0),
+      idx: Math.round(num(d.idx, 0, items.length - 1, 0)), restEndsAt: num(d.restEndsAt, 0, 9e15, 0), restCompact: !!d.restCompact, restTotal: num(d.restTotal, 0, 900, 0),
       finishing: !!d.finishing, feel: ['leve', 'certo', 'pesado'].includes(d.feel) ? d.feel : 'certo', badDay: !!d.badDay, cardioMin: num(d.cardioMin, 0, 300, 0),
       lastAt: num(d.lastAt || d.updatedAt, 0, 9e15, startedAt), updatedAt: num(d.updatedAt, 0, 9e15, 0), view: d.view === 'focus' ? 'focus' : 'all', minimized: !!d.minimized,
       pauses: arr(d.pauses).slice(0, 20).map(p => ({ from: num(p && p.from, 0, 9e15, 0), to: num(p && p.to, 0, 9e15, 0) }))

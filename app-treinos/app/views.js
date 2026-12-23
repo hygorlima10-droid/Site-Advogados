@@ -7,6 +7,8 @@
   const fmtDate = s => new Intl.DateTimeFormat('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' }).format(E.toDate(s));
   const rest = s => s >= 120 && s % 60 === 0 ? (s / 60) + ' min' : s + ' s';
   const rirLabel = r => r >= 4 ? '4 ou mais' : String(r);
+  // Onde parar a série, em palavras: o alvo do app é quantas repetições ainda sairiam.
+  const stopAt = (ex, r) => r === 0 ? 'Vá até não conseguir mais.' : ex.timed ? 'Pare antes do limite.' : 'Pare quando ainda conseguir fazer mais ' + Math.min(r, 4) + '.';
   const range = it => (X.BY_ID[it.ex].timed ? it.repMin + '–' + it.repMax + ' s' : it.pyramid ? E.ceilings(it).join(', ') + ' reps' : it.repMin + '–' + it.repMax + ' reps');
   const methodTags = it => {
     const type = E.groupType(it.ss);
@@ -91,7 +93,7 @@
       <fieldset class="field"><legend>Há quanto tempo treina?</legend><div class="choices col">
         ${Object.entries(E.EXPERIENCE).map(([k, v]) => choice('exp', k, v, p.exp === k)).join('')}</div></fieldset>
       <fieldset class="field"><legend>Intensidade</legend><div class="choices col">
-        ${[['leve', 'Termina cada série com 3 repetições de sobra'], ['moderada', 'Sobram 2 a 3 repetições'], ['intensa', 'Sobram 1 a 2 repetições']].map(([k, s]) => choice('intensity', k, E.INTENSITY[k], (o.cleared ? 'leve' : p.intensity) === k, s, 'radio', o.cleared && k !== 'leve')).join('')}</div></fieldset>
+        ${[['leve', 'Você para quando ainda conseguiria fazer mais 3'], ['moderada', 'Para quando ainda conseguiria mais 2 ou 3'], ['intensa', 'Para quando ainda conseguiria mais 1 ou 2']].map(([k, s]) => choice('intensity', k, E.INTENSITY[k], (o.cleared ? 'leve' : p.intensity) === k, s, 'radio', o.cleared && k !== 'leve')).join('')}</div></fieldset>
       ${nav(!!p.exp)}`;
 
     if (o.step === 'routine') return `${stepsBar(4, 5)}<h1>Sua rotina</h1>
@@ -120,7 +122,7 @@
   // ---------- ficha ----------
   function itemLine(it) {
     const ex = X.BY_ID[it.ex];
-    return `<b>${esc(ex.name)}</b><div class="muted">${it.sets}×, ${range(it)}, descanso ${rest(it.rest)}, ${rirLabel(it.rir)} de sobra</div>
+    return `<b>${esc(ex.name)}</b><div class="muted">${it.sets}×, ${range(it)}, descanso ${rest(it.rest)}. ${stopAt(ex, it.rir)}</div>
       ${methodTags(it)}`;
   }
   function volume(plan, profile) {
@@ -178,12 +180,12 @@
       <section class="panel stack week-panel" aria-label="Sua semana">${barbell(stats.plates)}
         <div class="row between"><div><b class="big">${stats.done}</b> de ${stats.goal} treinos nesta semana</div>
         <div class="week-dots" aria-hidden="true">${Array.from({ length: stats.goal }, (_, i) => `<i class="${i < stats.done ? 'on' : ''}"></i>`).join('')}</div></div>
-        <p class="muted">${weeksText(stats.plates)}${cycle.done ? '' : ` Ciclo ${cycle.n}, semana ${cycle.week} de ${cycle.total}${!waves ? '' : cycle.week === 1 ? ': adaptação, com uma repetição a mais de sobra' : cycle.week === 5 ? ': semana mais puxada' : ''}.`}</p></section>
+        <p class="muted">${weeksText(stats.plates)}${cycle.done ? '' : ` Ciclo ${cycle.n}, semana ${cycle.week} de ${cycle.total}${!waves ? '' : cycle.week === 1 ? ': adaptação, parando uma repetição antes do normal' : cycle.week === 5 ? ': semana mais puxada' : ''}.`}</p></section>
       ${sum && !offline ? `<section class="panel stack"><h2>Ciclo ${cycle.n} concluído</h2><p>${sum.sessions} treinos registrados.${sum.gains.length ? ' Cargas que subiram:' : ''}</p>
         ${sum.gains.length ? `<ul class="list">${sum.gains.slice(0, 5).map(g => `<li class="row between"><span>${esc(X.BY_ID[g.ex].name)}</span><b>${nf.format(g.from)} → ${nf.format(g.to)} kg</b></li>`).join('')}</ul>` : ''}
         ${btn('new-cycle', 'Gerar próximo ciclo', 'primary block')}${btn('repeat-cycle', 'Repetir esta ficha por mais um ciclo', 'block')}</section>` : ''}
       ${gateNote ? `<div class="note bad">${gateNote[0]} ${offline ? '' : btn(gateNote[1], gateNote[2], 'small')}</div>` : ''}
-      ${deload ? `<div class="note ok">Semana leve até ${fmtDate(plan.deloadUntil)}: menos séries e mais repetições de sobra. ${offline ? '' : btn('deload-end', 'Encerrar', 'small')}</div>` : ''}
+      ${deload ? `<div class="note ok">Semana leve até ${fmtDate(plan.deloadUntil)}: menos séries e parando mais longe do limite. ${offline ? '' : btn('deload-end', 'Encerrar', 'small')}</div>` : ''}
       ${S.active ? `<section class="active-card stack"><h2>Treino ${esc(S.active.workoutId)} em andamento</h2><p class="muted">${S.active.items.reduce((a, i) => a + i.sets.length, 0)} séries registradas. O treino só termina quando você tocar em Encerrar.</p>
           ${btn('resume', 'Continuar treino', 'primary block big-btn', gate === 'ok' ? '' : 'disabled')}${btn('discard', 'Descartar treino', 'quiet small')}</section>`
         : `<section class="active-card stack"><div class="row between"><h2>Treino ${w.id}</h2><span class="muted">${E.estimateMinutes(w)} min${plan.cardio ? ' + ' + plan.cardio + ' de cardio' : ''}</span></div>
@@ -196,14 +198,14 @@
   }
 
   // ---------- treino ----------
-  const EFFORT = [[0, '0', 'limite'], [1, '1', 'muito difícil'], [2, '2', 'difícil'], [3, '3', 'moderado'], [4, '4+', 'fácil']];
+  const EFFORT = [[0, '0', 'nenhuma'], [1, '1', 'muito difícil'], [2, '2', 'difícil'], [3, '3', 'moderado'], [4, '4+', 'fácil']];
   const EFFORT_TIMED = [[0, 'Limite'], [1, 'Difícil'], [2, 'Na medida'], [4, 'Fácil']];
   const clock = ms => { const t = Math.floor(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = String(t % 60).padStart(2, '0'); return h ? h + ':' + String(m).padStart(2, '0') + ':' + sec : m + ':' + sec; };
   const loadText = w => w ? nf.format(w) + ' kg × ' : '';
   function effortText(ex, rir) {
     if (rir === null || rir === undefined) return '';
     if (ex.timed) return (EFFORT_TIMED.find(e => e[0] >= rir) || EFFORT_TIMED[3])[1].toLowerCase();
-    return rir === 0 ? 'no limite' : 'sobrou ' + rirLabel(rir);
+    return rir === 0 ? 'no limite' : 'dava mais ' + (rir >= 4 ? '4+' : rir);
   }
   function doneLabel(ex, s) {
     const e = effortText(ex, s.rir);
@@ -217,7 +219,7 @@
     const a = S.active, it = a.items[a.idx], ex = X.BY_ID[it.ex], d = S.input;
     const n = it.sets.length, total = it.planned, editing = S.editSet !== null;
     const stage = !editing && E.pendingStage(it, a.level);
-    if (n >= total && !editing && !stage) return `<h2>Exercício concluído</h2>${a.items.some(x => !x.skipped && x.sets.length < x.planned) ? btn('next', 'Próximo exercício', 'primary block big-btn') : btn('finish', 'Finalizar treino', 'primary block big-btn')}${btn('extra-set', 'Fazer mais uma série', 'quiet block')}`;
+    if (n >= total && !editing && !stage) return `<h2>Exercício concluído</h2>${a.items.some(x => !x.skipped && x.sets.length < x.planned) ? btn('next', 'Próximo exercício', 'primary block big-btn') : btn('finish', 'Finalizar treino', 'primary block big-btn')}${btn('extra-set', 'Fazer mais uma série', 'quiet block')}${it.pain ? '' : btn('effort', effortOf(it) === null ? 'Marcar o esforço' : (ex.timed ? 'Esforço: ' + effortText(ex, effortOf(it)) : effortOf(it) === 0 ? 'Foi até o limite' : 'Dava para fazer mais ' + (effortOf(it) >= 4 ? '4 ou mais' : effortOf(it))) + '. Mudar', 'quiet block', 'data-k="effort"')}`;
     const bodyweight = ex.eq === 'peso' || ex.eq === 'elas';
     const perHand = ex.eq === 'halter' ? ' por halter' : ex.eq === 'barra' ? ' com a barra' : '';
     const step = (name, label, value, unit) => `<div class="stepper"><label><span class="muted">${unit}</span><input type="number" inputmode="decimal" min="0" step="any" name="${name}" data-k="${name}" value="${value === null ? '' : value}" placeholder="0" aria-label="${label}"></label>
@@ -228,15 +230,14 @@
         <div class="note ok">${drop ? 'Baixe a carga e continue sem descanso, parando antes de a técnica falhar.' : 'Respire de 15 a 20 segundos e faça mais repetições com a mesma carga.'}</div>
         <div class="steppers">${bodyweight ? '' : step('w', 'carga', d.w, 'kg' + perHand)}${step('r', 'repetições', d.r, ex.uni ? 'reps de cada lado' : 'repetições')}</div>
         ${btn('stage', drop ? 'Registrar drop' : 'Registrar repetições', 'primary block big-btn')}
-        ${btn('stage-skip', done ? 'Encerrar a técnica' : 'Não fazer hoje', 'quiet block')}`;
+        ${btn('stage-skip', done ? 'Encerrar a técnica' : 'Já cheguei ao limite', 'quiet block')}`;
     }
-    const chips = ex.timed ? EFFORT_TIMED.map(([v, l]) => choice('rir', v, l, d.rir === v)) : EFFORT.map(([v, l, w]) => choice('rir', v, l, d.rir === v, w));
     const sug = S.suggestion, k = Math.min(n, sug.reps.length - 1);
     const goal = !editing && !S.hint && sug.kind !== 'calibrar' ? `<span class="muted">Meta: ${loadText(sug.weights[k])}${sug.reps[k]}${ex.timed ? ' s' : ''}</span>` : '';
     return `<div class="row between"><h2>${editing ? 'Corrigir série ' + (S.editSet + 1) : 'Série ' + (n + 1) + ' de ' + total}</h2>${goal}</div>
       ${S.hint && !editing ? `<div class="note ok">${esc(S.hint)}</div>` : ''}
+      ${sug.kind === 'calibrar' && n && !editing && !ex.timed && it.sets[n - 1].rir === null ? `<div class="feel" role="group" aria-label="Como ficou a carga da série anterior"><span class="muted">A carga ficou</span>${[[4, 'Leve'], [it.rir, 'Certa'], [0, 'Pesada']].map(([v, l]) => btn('load-feel', l, 'small', `data-v="${v}"`)).join('')}</div>` : ''}
       <div class="steppers">${bodyweight ? '' : step('w', 'carga', d.w, 'kg' + perHand)}${step('r', ex.timed ? 'segundos' : 'repetições', d.r, ex.timed ? 'segundos' : ex.uni ? 'reps de cada lado' : 'repetições')}</div>
-      <fieldset class="field effort"><legend>Esforço${ex.timed ? '' : ': quantas repetições ainda daria para fazer?'}</legend><div class="rir ${ex.timed ? 'four' : ''}">${chips.join('')}</div></fieldset>
       ${btn('log', editing ? 'Salvar correção' : 'Concluir série', 'primary block big-btn')}
       ${editing ? `<div class="grid2">${btn('cancel-edit', 'Cancelar', 'quiet')}${btn('del-set', 'Apagar série', 'danger')}</div>` : ''}`;
   }
@@ -266,52 +267,73 @@
   const actionsGrid = it => `<div class="grid2">${btn('swap-now', 'Trocar exercício', '', it.sets.length ? 'disabled' : '')}${btn('skip', 'Pular exercício', '')}${btn('tip', 'Como fazer', '')}${btn('pain', 'Senti dor', 'danger')}</div>`;
   const warmup = a => !a.items.some(x => x.sets.length) ? '<p class="warm"><b>Aqueça:</b> 5 min de caminhada ou bicicleta e uma série bem leve do primeiro exercício.</p>' : '';
 
-  function focusView(S) {
+  function exerciseView(S) {
     const a = S.active, it = a.items[a.idx], ex = X.BY_ID[it.ex];
-    return `<nav class="progress" aria-label="Exercícios">${a.items.map((x, i) => `<button type="button" data-act="goto" data-i="${i}" class="${i === a.idx ? 'current' : x.sets.length >= x.planned || x.skipped ? 'done' : ''}" aria-label="Ir para ${esc(X.BY_ID[x.ex].name)}" ${i === a.idx ? 'aria-current="step"' : ''}><i></i></button>`).join('')}</nav>
-      ${warmup(a)}
+    return `<div class="exercise stack">${warmup(a)}
       <div><h1>${esc(ex.name)}</h1>
-        <p class="muted">Exercício ${a.idx + 1} de ${a.items.length}. ${X.MUSCLES[ex.m]} · ${X.EQUIP[ex.eq]}. ${range(it)}, ${rirLabel(it.rir)} de sobra.</p>${tagsFor(a, it)}</div>
+        <p class="muted">Exercício ${a.idx + 1} de ${a.items.length}. ${X.MUSCLES[ex.m]} · ${X.EQUIP[ex.eq]}. ${range(it)}. ${stopAt(ex, it.rir)}</p>${tagsFor(a, it)}</div>
       <div class="active-card stack">
-        ${it.sets.length ? `<div>${it.sets.map((s, i) => `<button type="button" class="done-set" data-act="edit-set" data-x="${a.idx}" data-i="${i}" data-k="set${a.idx}-${i}" aria-label="Corrigir série ${i + 1}"><span>Série ${i + 1}</span><span>${doneLabel(ex, s)}</span></button>`).join('')}</div>` : ''}
-        ${tip(S)}${entry(S)}</div>
+        ${tip(S)}${entry(S)}
+        ${it.sets.length ? `<div class="done-list">${it.sets.map((s, i) => `<button type="button" class="done-set" data-act="edit-set" data-x="${a.idx}" data-i="${i}" data-k="set${a.idx}-${i}" aria-label="Corrigir série ${i + 1}"><span>Série ${i + 1}</span><span>${doneLabel(ex, Object.assign({}, s, { rir: null }))}</span></button>`).join('')}</div>` : ''}</div>
       ${history(S)}
-      ${actionsGrid(it)}`;
+      ${actionsGrid(it)}</div>`;
   }
 
-  // Acompanhamento do treino inteiro: todos os exercícios, com o atual aberto para registrar.
-  function allView(S) {
-    const a = S.active;
-    return `${warmup(a)}${a.items.map((it, i) => {
-      const ex = X.BY_ID[it.ex], cur = i === a.idx, done = it.sets.length >= it.planned;
-      const status = it.skipped && !done ? (it.replaced ? 'Trocado' : 'Pulado') : done ? 'Feito' : it.sets.length + ' de ' + it.planned;
-      // No exercício atual só entram as séries feitas: o formulário já diz qual é a de agora.
-      const rows = Array.from({ length: cur ? it.sets.length : Math.max(it.planned, it.sets.length) }, (_, k) => {
-        const s = it.sets[k];
-        if (s) return `<li><button type="button" class="set-row done" data-act="edit-set" data-x="${i}" data-i="${k}" data-k="set${i}-${k}" aria-label="Corrigir série ${k + 1} de ${esc(ex.name)}"><b>${k + 1}</b><span>${doneLabel(ex, s)}</span></button></li>`;
-        return `<li><div class="set-row"><b>${k + 1}</b><span class="muted">${it.skipped ? 'não feita' : 'a fazer'}</span></div></li>`;
-      }).join('');
-      return `<section class="ex-card ${cur ? 'active-card current' : 'panel'} ${done ? 'finished' : ''}">
-        <button type="button" class="ex-title" data-act="goto" data-i="${i}" data-k="ex${i}" aria-expanded="${cur}"><span><b>${esc(ex.name)}</b><span class="muted">${it.planned} séries, ${range(it)}</span></span><span class="tag ${done ? 'ok' : ''}">${status}</span></button>
-        <ol class="sets">${rows}</ol>
-        ${cur ? `<div class="stack">${tagsFor(a, it)}${tip(S)}${entry(S)}${history(S)}${actionsGrid(it)}</div>` : ''}</section>`;
-    }).join('')}
-    ${btn('finish', 'Encerrar treino', 'block big-btn', 'data-k="finish-end"')}`;
+  const isDone = it => it.sets.length >= it.planned;
+  const statusOf = it => isDone(it) ? 'Feito' : it.skipped ? (it.replaced ? 'Trocado' : 'Pulado') : it.sets.length + ' de ' + it.planned;
+  // Onde estou no treino: um traço por exercício, preenchido pelas séries feitas. Só mostra; quem navega é a lista.
+  const trail = a => `<div class="progress" role="img" aria-label="Exercício ${a.idx + 1} de ${a.items.length}">${a.items.map((x, i) => `<i data-k="dash${i}" class="${i === a.idx ? 'current' : ''}${x.skipped && !isDone(x) ? ' skipped' : ''}"><s data-p="${Math.min(1, x.sets.length / x.planned)}" style="transform:scaleX(${Math.min(1, x.sets.length / x.planned)})"></s></i>`).join('')}</div>`;
+  const ico = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+
+  // O treino inteiro, só quando a pessoa pede.
+  const effortOf = it => { const r = it.sets.map(s => s.rir).filter(v => v !== null && v !== undefined); return r.length ? Math.round(r.reduce((t, v) => t + v, 0) / r.length) : null; };
+  // Uma pergunta por exercício (ou uma por grupo conjugado, com uma linha para cada).
+  function effortAsk(S, list) {
+    return `<div class="effort-ask">${list.map(i => {
+      const it = S.active.items[i], ex = X.BY_ID[it.ex], cur = effortOf(it);
+      const opts = ex.timed ? EFFORT_TIMED.map(([v, l]) => [v, '', l]) : EFFORT;
+      return `<fieldset class="ask" data-row="${i}"><legend><b>${esc(ex.name)}</b><span class="muted">${ex.timed ? 'Em média, como foi cada série?' : 'Quando parou, quantas repetições a mais conseguiria fazer? Responda pela média das séries.'}${it.sets.some(s => s.stages) ? ' Sem contar a técnica.' : ''}</span></legend>
+        <div class="chips ${ex.timed ? 'four' : ''}">${opts.map(([v, n, w]) => `<button type="button" class="chip" data-act="effort-pick" data-i="${i}" data-v="${v}" aria-pressed="${cur === v}">${n ? `<b>${n}</b>` : ''}<span>${w}</span></button>`).join('')}</div></fieldset>`;
+    }).join('')}<p class="muted" data-rest></p></div>`;
+  }
+
+  function workoutList(S) {
+    const a = S.active, p = E.progressOf(a), kg = liftedKg(a);
+    const row = (it, i) => {
+      const ex = X.BY_ID[it.ex], cur = i === a.idx;
+      const how = !it.ss && it.method ? E.METHOD_NAMES[it.method] : !it.ss && it.pyramid ? 'Pirâmide' : '';
+      return `<li><button type="button" data-act="pick" data-i="${i}" class="${cur ? 'current' : ''}" ${cur ? 'aria-current="step"' : ''}>
+        <span class="n">${i + 1}</span>
+        <span class="what"><b>${esc(ex.name)}</b><span class="muted">${it.planned} séries, ${range(it)}${how ? ' · ' + how : ''}</span>${it.sets.length ? `<span class="muted">${it.sets.map(s => loadText(s.w) + s.r + (ex.timed ? ' s' : '')).join(' · ')}</span>` : ''}</span>
+        <span class="tag ${isDone(it) ? 'ok' : ''}">${statusOf(it)}</span></button></li>`;
+    };
+    // Conjugados ficam juntos, com o nome do método uma vez só.
+    let rows = '', open = null;
+    a.items.forEach((it, i) => {
+      const ss = it.ss || null;
+      if (ss !== open) {
+        if (open) rows += '</ol></li>';
+        if (ss) rows += `<li class="group"><span class="muted">${E.METHOD_NAMES[E.groupType(ss)]}: um depois do outro</span><ol class="wk-list">`;
+        open = ss;
+      }
+      rows += row(it, i);
+    });
+    if (open) rows += '</ol></li>';
+    return `<p class="muted">${p.done} de ${p.planned} séries${kg ? ' · ' + nf.format(kg) + ' kg movidos' : ''}</p>
+      <ol class="wk-list">${rows}</ol>
+      ${btn('pick-finish', 'Encerrar treino', 'block')}`;
   }
 
   function workout(S) {
     const a = S.active;
     if (a.finishing) return finish(S);
-    const p = E.progressOf(a), sets = a.items.reduce((t, i) => t + i.sets.length, 0), view = a.view === 'focus' ? 'focus' : 'all';
     return `<header class="wk-head">
-        <div class="wk-top">${btn('leave', 'Sair', 'small quiet', 'aria-label="Sair sem encerrar o treino"')}
-          <div class="wk-time"><span class="muted">Treino ${esc(a.workoutId)}${a.deload ? ', semana leve' : a.week ? ', semana ' + a.week : ''}</span><b data-elapsed role="timer" aria-label="Tempo de treino">${clock(E.elapsedMs(a))}</b></div>
-          ${btn('finish', 'Encerrar', 'small')}</div>
-        <div class="wk-bar" aria-hidden="true"><span style="transform:scaleX(${p.planned ? p.done / p.planned : 0})"></span></div>
-        <div class="row between muted"><span>${p.done} de ${p.planned} séries</span><span>${sets ? nf.format(liftedKg(a)) + ' kg movidos' : ''}</span></div>
+        <div class="wk-top">${btn('leave', ico('M15 5l-7 7 7 7'), 'icon quiet', 'aria-label="Voltar. O treino continua"')}
+          <div class="wk-time"><span class="wk-label muted"><span class="w">Treino ${esc(a.workoutId)}${a.deload ? ', semana leve' : a.week ? ', semana ' + a.week : ''}</span><span class="x" aria-hidden="true">${esc(X.BY_ID[a.items[a.idx].ex].name)}</span></span><b data-elapsed role="timer" aria-label="Tempo de treino">${clock(E.elapsedMs(a))}</b></div>
+          ${btn('list', ico('M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01'), 'icon', 'data-k="wk-list" aria-haspopup="dialog" aria-label="Ver a lista do treino"')}${btn('finish', ico('M6 21V4h12l-3 4.5 3 4.5H6'), 'icon', 'data-k="wk-finish" aria-label="Encerrar treino"')}</div>
+        ${trail(a)}
       </header>
-      <div class="segmented" role="group" aria-label="Visão do treino">${[['all', 'Treino todo'], ['focus', 'Foco']].map(([k, l]) => btn('view', l, view === k ? 'on' : '', `data-f="${k}" aria-pressed="${view === k}"`)).join('')}</div>
-      ${view === 'focus' ? focusView(S) : allView(S)}
+      ${exerciseView(S)}
       <div id="timer-slot"></div>`;
   }
 
@@ -366,7 +388,7 @@
       <details class="panel"><summary><h3>O que são os métodos</h3></summary><ul class="list">
         <li><b>Super série</b><div class="muted">Dois exercícios de músculos opostos em sequência, com descanso só depois do segundo.</div></li>
         <li><b>Pirâmide</b><div class="muted">A cada série a carga sobe e as repetições caem.</div></li>
-        <li><b>Repetições de sobra</b><div class="muted">Quantas você ainda conseguiria fazer com boa técnica ao parar a série.</div></li>
+        <li><b>Quantas ainda daria para fazer</b><div class="muted">São as repetições a mais que você conseguiria, com boa técnica, quando parou a série. Fez 10 e ainda sairiam 2: a resposta é 2.</div></li>
         <li><b>Bi set e tri set</b><div class="muted">Dois ou três exercícios do mesmo músculo em sequência, com descanso só no fim. Níveis 3 e 4.</div></li>
         <li><b>Drop set</b><div class="muted">Na última série, baixe cerca de 20% da carga e continue sem descanso. Níveis 3 e 4.</div></li>
         <li><b>Rest-pause</b><div class="muted">Na última série, respire 15 a 20 segundos e faça mais repetições com a mesma carga. Níveis 3 e 4.</div></li>
@@ -527,5 +549,5 @@
   };
   const tabs = current => `<nav class="tabs" aria-label="Principal"><div>${[['hoje', 'Hoje'], ['fichas', 'Ficha'], ['evolucao', 'Evolução'], ['medalhas', 'Medalhas'], ['voce', 'Você']].map(([k, v]) => `<a href="#${k}" ${current === k ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>${v}</a>`).join('')}</div></nav>`;
 
-  root.Views = { liftedKg, medals, medalDetail, celebration, esc, nf, fmtDate, rest, btn, choice, barbell, onboarding, preview, today, workout, plans, progress, you, tabs, doneLabel, range, QUESTIONS, screeningDone, clock, stale };
+  root.Views = { workoutList, effortAsk, liftedKg, medals, medalDetail, celebration, esc, nf, fmtDate, rest, btn, choice, barbell, onboarding, preview, today, workout, plans, progress, you, tabs, doneLabel, range, QUESTIONS, screeningDone, clock, stale };
 })(window);

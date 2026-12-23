@@ -1,128 +1,98 @@
-/* Desenho da barra, das anilhas e das medalhas. Uma única luz: do alto, à esquerda. */
+/* Desenho da barra, das anilhas e das medalhas.
+   Barra: fotografias de estúdio pré-calculadas (Blender/Cycles), uma por quantidade de anilhas, e peças soltas para a animação.
+   Medalhas: medal3d.js desenha em tempo real a que está em destaque; a grade usa imagens prontas do mesmo desenho. */
 (function (root) {
   'use strict';
-
-  const stops = list => list.map(([o, c, a]) => `<stop offset="${o}" stop-color="${c}"${a !== undefined ? ` stop-opacity="${a}"` : ''}/>`).join('');
-  const lin = (id, list, x1 = 0, y1 = 0, x2 = 1, y2 = 1) => `<linearGradient id="${id}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}">${stops(list)}</linearGradient>`;
-
-  // Metais com faixas irregulares, para parecer metal polido e não degradê liso.
-  const METALS = {
-    bronze: ['#FFD9AE', '#C98752', '#7A4520', '#E7AC74', '#8E532A', '#C07F4C', '#4F2A11'],
-    steel: ['#FFFFFF', '#C3CDDB', '#697488', '#E9EEF6', '#7F8A9E', '#B4BFD0', '#3C4556'],
-    gold: ['#FFF5C9', '#EDC45A', '#94660F', '#FFE08A', '#A87716', '#DDB044', '#5E3F06']
-  };
-  const at = [0, .16, .38, .52, .68, .84, 1];
-
-  // Grão fino de fundição, desenhado uma vez só.
-  function grain() {
-    const c = document.createElement('canvas'); c.width = c.height = 96;
-    const g = c.getContext('2d'), img = g.createImageData(96, 96);
-    let seed = 7;
-    for (let i = 0; i < img.data.length; i += 4) {
-      seed = (seed * 16807) % 2147483647;
-      const v = seed % 255;
-      img.data[i] = img.data[i + 1] = img.data[i + 2] = v > 127 ? 255 : 0;
-      img.data[i + 3] = Math.abs(v - 127) / 4;
-    }
-    g.putImageData(img, 0, 0);
-    return c.toDataURL();
-  }
-
+  const reduced = () => root.Motion.reduced();
+  const BAR = 'img/bar/', MED = 'img/med/';
   function defs() {
-    const g = grain();
-    let out = '';
-    Object.entries(METALS).forEach(([k, c]) => {
-      out += lin('m-' + k, c.map((col, i) => [at[i], col]));
-      out += lin('mr-' + k, c.map((col, i) => [at[i], col]).map(([o, col]) => [1 - o, col]).reverse());
-      out += lin('mf-' + k, [[0, c[0]], [.45, c[1]], [1, c[2]]], 0, 0, .6, 1);
-    });
-    const enamel = { red: ['#7A1B2B', '#3D0A16', '#1D040A'], blue: ['#1C4596', '#0C2153', '#050E28'], green: ['#14684A', '#083626', '#031A12'], iron: ['#2E374D', '#1F2638', '#141928'] };
-    Object.entries(enamel).forEach(([k, c]) => { out += `<radialGradient id="en-${k}" cx=".34" cy=".28" r=".9">${stops([[0, c[0]], [.55, c[1]], [1, c[2]]])}</radialGradient>`; });
-    out += lin('iron-rim', [[0, '#6B789A'], [.3, '#3B4663'], [.6, '#283048'], [1, '#161C2B']]);
-    out += lin('gloss', [[0, '#fff', .34], [.42, '#fff', .07], [.5, '#fff', 0], [1, '#fff', 0]]);
-    out += lin('sheen', [[0, '#fff', 0], [.5, '#fff', .55], [1, '#fff', 0]], 0, 0, 1, 0);
-    // barra
-    out += lin('steel-v', [[0, '#2B323F'], [.2, '#8F9AAC'], [.34, '#F4F7FB'], [.5, '#AEB8C8'], [.74, '#5A6476'], [.9, '#323A49'], [1, '#6A7486']], 0, 0, 0, 1);
-    out += lin('cap', [[0, '#F7F9FD'], [.28, '#9AA5B7'], [.5, '#E4E9F2'], [.72, '#5D677A'], [1, '#B8C1D0']], 0, 0, 1, 1);
-    out += `<radialGradient id="face-rubber" cx=".32" cy=".26" r=".9">${stops([[0, '#3A4152'], [.45, '#1A1E28'], [1, '#090A0F']])}</radialGradient>`;
-    out += lin('lip', [[0, '#8C96AD'], [.4, '#2A2F3C'], [1, '#05060A']], 0, 0, 1, 1);
-    Object.entries({ 25: ['#FF6B6F', '#8E2229'], 20: ['#6FA0FF', '#1D4396'], 15: ['#FFD25A', '#8F6C0C'], 10: ['#4FD79A', '#12704A'], 5: ['#EEF2FA', '#8A93A8'], 2.5: ['#FF8F93', '#8E2229'] }).forEach(([k, c]) => { out += lin('tone-' + String(k).replace('.', '_'), [[0, c[0]], [1, c[1]]], 0, 0, .7, 1); });
-    out += lin('rubber', [[0, '#05060A'], [.14, '#353B49'], [.3, '#1B1F29'], [.62, '#10131A'], [.86, '#07080C'], [1, '#1D212B']], 0, 0, 0, 1);
-    const band = { 25: ['#D9787C', '#A83A42', '#4E181D'], 20: ['#7E9CD6', '#3B5FA8', '#172A52'], 15: ['#DCC07A', '#B08E35', '#54410F'], 10: ['#7DBB9C', '#3A8262', '#153B2B'], 5: ['#E4E9F2', '#A9B2C4', '#545D70'], 2.5: ['#C77A7E', '#8C3138', '#401418'] };
-    Object.entries(band).forEach(([k, c]) => { out += lin('band-' + String(k).replace('.', '_'), [[0, c[2]], [.17, c[0]], [.36, c[1]], [.78, c[2]], [1, c[1]]], 0, 0, 0, 1); });
-    out += `<radialGradient id="shadow">${stops([[0, '#000', .6], [.6, '#000', .25], [1, '#000', 0]])}</radialGradient>`;
-    out += `<pattern id="knurl" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 4L4 0M0 0L4 4" stroke="#1B212C" stroke-width=".6" opacity=".55"/></pattern>`;
-    out += `<pattern id="grain" width="96" height="96" patternUnits="userSpaceOnUse"><image href="${g}" width="96" height="96"/></pattern>`;
-    const holder = document.createElement('div');
-    holder.innerHTML = `<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>${out}</defs></svg>`;
-    document.body.prepend(holder.firstChild);
+    const f = document.fonts, font = '700 20px "Barlow Condensed"';
+    if (f && f.load && !f.check(font)) f.load(font).then(() => { root.Medal3D.reset(); live.forEach(c => { c.key = ''; }); wake(); }).catch(() => {});
+    new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
+    ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'].forEach(t => addEventListener(t, wake, { passive: true, capture: true }));
+    addEventListener('visibilitychange', wake); addEventListener('resize', wake);
+    scan();
   }
 
   // ---------- barra ----------
-  // Ponta carregada da barra em três quartos: [kg, raio, espessura]. Uma anilha por semana.
-  const PLATES = [[25, 76, 25], [20, 69, 23], [15, 61, 21], [10, 53, 19], [5, 43, 16], [2.5, 34, 14]];
-  const CY = 82, K = .4, START = 128, END = 366;
-  // Cilindro deitado no eixo x: a lateral e, por cima, a face voltada para quem olha.
-  const side = (x, r, t, fill) => `<path d="M${x} ${CY - r}H${x + t}V${CY + r}H${x}A${r * K} ${r} 0 0 1 ${x} ${CY - r}Z" fill="${fill}"/>`;
-  const disc = (x, r, attrs) => `<ellipse cx="${x}" cy="${CY}" rx="${r * K}" ry="${r}" ${attrs}/>`;
-  const steel = (x, r, t) => side(x, r, t, 'url(#steel-v)') + disc(x + t, r, 'fill="url(#cap)"') + disc(x + t, r * .62, 'fill="none" stroke="#2B323F" stroke-width="1" opacity=".7"');
-  function plate(i, x, front) {
-    const [kg, r, t] = PLATES[i], id = String(kg).replace('.', '_'), f = x + t;
-    const arc = (cx, rr) => `M${cx} ${CY - rr}A${rr * K} ${rr} 0 0 0 ${cx} ${CY + rr}`;
-    return `<g class="plate" data-side="1" data-n="${i}">
-      ${side(x, r, t, 'url(#rubber)')}
-      <path d="M${x + t * .33} ${CY - r}A${r * K} ${r} 0 0 0 ${x + t * .33} ${CY + r}H${x + t * .67}A${r * K} ${r} 0 0 1 ${x + t * .67} ${CY - r}Z" fill="url(#tone-${id})"/>
-      <path d="${arc(x + 1.2, r - .8)}" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="1"/>
-      <path d="M${x} ${CY - r + .8}H${f}" stroke="#fff" stroke-opacity=".34" stroke-width="1.2"/>
-      ${disc(f, r, 'fill="url(#face-rubber)"')}
-      ${disc(f, r - 1, 'fill="none" stroke="url(#lip)" stroke-width="1.6"')}
-      ${disc(f, r * .83, `fill="none" stroke="url(#tone-${id})" stroke-width="${r * .085}"`)}
-      ${disc(f, r * .66, 'fill="#0A0C12" fill-opacity=".55" stroke="#000" stroke-opacity=".6" stroke-width="1.2"')}
-      ${disc(f, r * .66 - 1.4, 'fill="none" stroke="url(#lip)" stroke-width=".8" opacity=".6"')}
-      ${disc(f, Math.max(15, r * .36), 'fill="url(#cap)" stroke="#05060A" stroke-width="1.2"')}
-      ${front && r > 40 ? `<g transform="translate(${f} ${CY}) scale(.62 1)" text-anchor="middle" class="kg"><text y="${-r * .42}" style="font-size:${r * .21}px">${String(kg).replace('.', ',')}</text><text y="${r * .55}" style="font-size:${r * .13}px">KG</text></g>` : ''}
-    </g>`;
-  }
+  // [kg, raio, espessura], uma anilha por semana. As medidas saem da cena 3D (src/barra.py).
+  const PLATES = [[25, 2.25, .60], [20, 2.03, .55], [15, 1.79, .49], [10, 1.55, .44], [5, 1.27, .38], [2.5, 1.0, .33]];
+  const AXIS = [0.06427, 0.00678], ORIGIN = [0.50321, 0.47499], XS = [0, 0.622, 1.194, 1.706, 2.168, 2.57], TIPS = [0, 0.622, 1.194, 1.706, 2.168, 2.57, 2.922];   // em frações da largura
+  const SLEEVE = 3.95;
   function barbell(count, label) {
     const n = Math.max(0, Math.min(PLATES.length, count));
-    let plates = '', x = START;
-    for (let i = 0; i < n; i++) { plates += plate(i, x, i === n - 1); x += PLATES[i][2] + 1.5; }
-    const tip = n ? x - 1.5 : START;
-    return `<svg class="bar-svg" viewBox="0 0 400 166" role="img" aria-label="${label}">
-      <ellipse cx="${(START + tip) / 2}" cy="159" rx="${(tip - START) / 2 + 52}" ry="7" fill="url(#shadow)"/>
-      <g transform="rotate(-3.5 200 ${CY})"><g class="bar-body">
-        <rect x="-200" y="${CY - 7}" width="${START + 192}" height="14" fill="url(#steel-v)"/>
-        <rect x="6" y="${CY - 7}" width="76" height="14" fill="url(#knurl)"/>
-        ${steel(START - 14, 24, 9)}
-        ${side(START, 13, END - START, 'url(#steel-v)')}
-        ${disc(END, 13, 'fill="url(#cap)"')}${disc(END, 6, 'fill="none" stroke="#2B323F" stroke-width="1.2"')}
-        ${plates}
-        ${n ? side(tip, 13, END - tip, 'url(#steel-v)') + disc(END, 13, 'fill="url(#cap)"') + disc(END, 6, 'fill="none" stroke="#2B323F" stroke-width="1.2"') + `<g class="collar">${steel(tip + 1, 19, 11)}</g>` + side(tip + 12, 13, END - tip - 12, 'url(#steel-v)') + disc(END, 13, 'fill="url(#cap)"') + disc(END, 6, 'fill="none" stroke="#2B323F" stroke-width="1.2"') : ''}
-      </g></g></svg>`;
+    return `<div class="bar-svg" data-n="${n}" role="img" aria-label="${label}"><img class="bar-still" src="${BAR}s${n}.webp" width="1200" height="498" alt="" decoding="async"></div>`;
   }
-  // Anilhas entram uma de cada vez pela ponta, com um leve toque ao encostar.
-  function loadBar(svg, onlyLast) {
-    if (!svg || !svg.animate || root.Motion.reduced()) return;
-    const plates = [...svg.querySelectorAll('.plate')];
-    const last = Math.max(-1, ...plates.map(p => +p.dataset.n));
-    plates.forEach(p => {
-      const n = +p.dataset.n, side = +p.dataset.side;
-      if (onlyLast && n !== last) return;
-      const from = side * (70 + n * 4), delay = onlyLast ? 150 : 90 + n * 120;
-      p.animate([
-        { transform: `translateX(${from}px)`, opacity: 0, offset: 0 },
-        { opacity: 1, offset: .25 },
-        { transform: `translateX(${-side * 2.5}px)`, offset: .78 },
-        { transform: 'translateX(0)', opacity: 1, offset: 1 }
-      ], { duration: 460, delay, easing: 'cubic-bezier(.3,.7,.2,1)', fill: 'backwards' });
-    });
-    const collar = svg.querySelector('.collar');
-    if (collar) collar.animate([{ transform: 'translateX(60px)', opacity: 0 }, { transform: 'translateX(0)', opacity: 1 }], { duration: 300, delay: (onlyLast ? 150 : 90 + last * 120) + 420, easing: 'cubic-bezier(.3,.7,.2,1)', fill: 'backwards' });
-    const body = svg.querySelector('.bar-body');
-    const hits = onlyLast ? 1 : last + 1;
-    for (let i = 0; i < hits; i++) {
-      body.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(2px)' }, { transform: 'translateY(0)' }], { duration: 170, delay: (onlyLast ? 150 : 90 + i * 120) + 340, easing: 'ease-out', composite: 'add' });
-    }
+  const ready = src => { const i = new Image(); i.src = src; return i.decode ? i.decode().then(() => i) : new Promise((ok, no) => { i.onload = () => ok(i); i.onerror = no; }); };
+  // Recortes da animação: [x, y, l, a no atlas, x, y, l, a na foto de 1200 x 498]. Gerado por src/empacotar_barra.py.
+  const CUTS = {kb:{bar:[0,0,920,135,0,157,920,135],floor:[0,137,400,166,0,0,1200,498]},k0:{p:[0,0,276,422,489,28,276,422],v:[278,0,294,76,626,216,294,76],c:[0,424,886,118,5,172,886,118],g:[0,544,400,166,0,0,1200,498],d:[402,544,400,166,0,0,1200,498]},k1:{p:[0,0,250,382,548,53,250,382],v:[252,0,249,72,671,220,249,72],c:[0,384,839,411,5,38,839,411],g:[0,797,400,164,0,5,1200,493],d:[402,797,280,119,361,142,839,356]},k2:{p:[0,0,220,337,605,80,220,337],v:[222,0,208,67,712,225,208,67],c:[0,339,563,403,283,40,563,403],g:[0,744,400,164,0,5,1200,493],d:[0,910,255,151,435,44,765,454]},k3:{p:[0,0,191,292,657,106,191,292],v:[193,0,171,63,749,229,171,63],c:[0,294,882,404,8,40,882,404],g:[0,700,388,136,37,90,1163,408],d:[390,700,249,94,452,217,748,281]},k4:{p:[0,0,157,240,707,136,157,240],v:[159,0,139,60,781,232,139,60],c:[0,242,605,404,282,40,605,404],g:[0,648,400,164,0,5,1200,493],d:[0,814,217,79,548,262,652,236]},k5:{p:[0,0,126,190,752,164,126,190],v:[128,0,111,57,809,235,111,57],c:[0,192,565,404,284,40,565,404],g:[0,598,268,161,397,15,803,483],d:[270,598,188,35,558,392,565,106]},c1:{p:[0,0,78,112,629,178,78,112],v:[80,0,252,72,668,220,252,72],c:[0,114,765,412,0,35,765,412],d:[0,528,172,28,361,415,516,83]},c2:{p:[0,0,78,112,673,183,78,112],v:[80,0,207,67,713,225,207,67],c:[0,114,797,402,0,35,797,402],d:[0,518,146,21,524,435,439,63]},c3:{p:[0,0,79,112,712,187,79,112],v:[81,0,168,63,752,229,168,63],c:[0,114,825,410,0,34,825,410],d:[0,526,118,15,558,436,353,45]},c4:{p:[0,0,78,112,748,191,78,112],v:[80,0,132,59,788,233,132,59],c:[0,114,848,410,0,34,848,410],d:[0,526,183,27,366,418,550,80]},c5:{p:[0,0,79,112,779,194,79,112],v:[81,0,101,56,819,236,101,56],c:[0,114,862,411,0,34,862,411],d:[0,527,135,26,558,421,404,77]},c6:{p:[0,0,79,112,806,197,79,112],v:[81,0,74,53,846,239,74,53],c:[0,114,874,411,0,34,874,411],d:[0,527,226,29,376,411,677,87]}};
+  const clamp = t => Math.max(0, Math.min(1, t)), soft = t => { t = clamp(t); return t * t * (3 - 2 * t); };
+  // Deslize: solta na ponta, ganha velocidade, bate na peça anterior e recua um nada. Devolve a distância que falta (1 a 0).
+  const travel = u => u < .2 ? 1 - .14 * (1 - (1 - u / .2) ** 2) : u < .84 ? .86 * (1 - ((u - .2) / .64) ** 1.8) : u < 1 ? .012 * Math.sin((u - .84) / .16 * Math.PI) : 0;
+  /* As peças entram pela ponta da manga levando a própria sombra. Cada uma tem: a foto da peça, a sombra dela sozinha no chão (g),
+     a sombra que ela acrescenta quando encostada (d), a vizinha já com a sombra e o reflexo do contato (c) e a ponta da manga que passa à frente (v).
+     Conforme a distância diminui, g dá lugar a d e c aparece: encostada, a soma é igual à foto final. */
+  function loadBar(el, onlyLast) {
+    const n = el ? +el.dataset.n : 0;
+    if (!n || !el.animate || reduced() || el.querySelector('.bar-rig')) return;
+    const still = el.querySelector('.bar-still'); still.style.opacity = 0;
+    let done = false;
+    const finish = () => { done = true; still.style.opacity = ''; const r = el.querySelector('.bar-rig'); if (r) r.remove(); };
+    const late = setTimeout(finish, 2000);                    // rede lenta: mostra a foto pronta, sem animar
+    const names = ['kb', ...PLATES.slice(0, n).map((_, i) => 'k' + i), 'c' + n];
+    Promise.all([ready(still.src), ...names.map(k => ready(BAR + k + '.webp'))]).then(([, ...imgs]) => {
+      clearTimeout(late);
+      if (done || !el.isConnected) return finish();
+      const cv = document.createElement('canvas'), W = Math.round(el.clientWidth * Math.min(3, devicePixelRatio || 1)), z = W / 1200;
+      cv.className = 'bar-rig'; cv.width = W; cv.height = Math.round(498 * z);
+      const g = cv.getContext('2d'), low = document.createElement('canvas'); low.width = 400; low.height = 166; const f = low.getContext('2d');
+      const img = Object.fromEntries(names.map((k, i) => [k, imgs[i]])), ax = AXIS[0] * 1200, ay = AXIS[1] * 1200;
+      const put = (c, name, key, a, dx = 0, dy = 0) => { const q = CUTS[name][key]; if (a > .003) { c.globalAlpha = a; c.drawImage(img[name], q[0], q[1], q[2], q[3], q[4] + dx, q[5] + dy, q[6], q[7]); } };
+      // peças em ordem de entrada: face = onde a manga reaparece à frente da peça
+      let at = onlyLast ? 200 : 60;
+      const parts = PLATES.slice(0, n).map(([, r, t], i) => {
+        const rest = onlyLast && i < n - 1, p = { name: 'k' + i, x: XS[i], face: XS[i] + t * .7 + .04, w: r / 2.25, t0: rest ? -1e4 : at, ms: 520 + i * 12 };
+        if (!rest) at += 200; return p;
+      });
+      const prev = parts[n - 1]; parts.push({ name: 'c' + n, x: TIPS[n], face: TIPS[n] + .39, w: .25, t0: prev.t0 + prev.ms * .84 + 40, ms: 460 });
+      const end = parts[n].t0 + parts[n].ms + 40, fade = [f.createLinearGradient(0, 166, 0, 149.4), f.createLinearGradient(400, 0, 360, 0)];
+      fade.forEach(k => { k.addColorStop(0, 'rgba(0,0,0,0)'); k.addColorStop(1, '#000'); });
+      const frame = t => {
+        let jx = 0, jy = 0, rot = 0;
+        parts.forEach(p => {
+          const u = clamp((t - p.t0) / p.ms), run = SLEEVE - p.x + .5, away = travel(u) * run;
+          p.dx = away * ax; p.dy = away * ay; p.a = soft(u / .12); p.near = soft(1 - away / 1.1); p.touch = soft(1 - away / .55); p.tilt = Math.sin(u * 9) * .012 * clamp(away);
+          const h = (t - p.t0 - p.ms * .84) / 240;              // a barra acusa o golpe
+          if (h > 0 && h < 1) { const k = Math.sin(h * Math.PI * 2) * (1 - h) * p.w; jx -= k * 3; jy += k * 5; rot += k * .0032; }
+        });
+        // chão
+        f.setTransform(1, 0, 0, 1, 0, 0); f.globalCompositeOperation = 'source-over'; f.clearRect(0, 0, 400, 166); f.setTransform(1 / 3, 0, 0, 1 / 3, 0, 0);
+        put(f, 'kb', 'floor', 1);
+        parts.forEach(p => { if (CUTS[p.name].g) put(f, p.name, 'g', p.a * (1 - p.near), p.dx, p.dy); put(f, p.name, 'd', p.a * p.near, p.dx, p.dy); });
+        f.setTransform(1, 0, 0, 1, 0, 0); f.globalAlpha = 1; f.globalCompositeOperation = 'destination-in'; fade.forEach(k => { f.fillStyle = k; f.fillRect(0, 0, 400, 166); });
+        g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, cv.height); g.globalAlpha = 1; g.drawImage(low, 0, 0, W, cv.height);
+        // barra e peças
+        const px = 420, py = 200, c = Math.cos(rot), s = Math.sin(rot);
+        g.setTransform(z * c, z * s, -z * s, z * c, z * (px - c * px + s * py + jx), z * (py - s * px - c * py + jy));
+        put(g, 'kb', 'bar', 1);
+        parts.forEach(p => {
+          if (!p.a) return;
+          put(g, p.name, 'c', p.a * p.touch);
+          const cx = ORIGIN[0] * 1200 + ax * p.x + p.dx, cy = 200 + p.dy; g.save(); g.translate(cx, cy); g.rotate(p.tilt); g.translate(-cx, -cy); put(g, p.name, 'p', p.a, p.dx, p.dy); g.restore();
+          // manga à frente da peça
+          const x = ORIGIN[0] * 1200 + ax * p.face + p.dx, y = ORIGIN[1] * 498 + ay * p.face + p.dy;
+          if (x < 1200) { g.save(); g.beginPath(); g.rect(x, 0, 1200, 498); g.ellipse(x, y, 13, 23.5, 0, 0, 7); g.clip(); put(g, 'kb', 'bar', 1); put(g, p.name, 'v', p.touch); g.restore(); }
+        });
+      };
+      const t0 = performance.now(); frame(0); el.append(cv);
+      const step = now => {
+        if (done || !el.isConnected) return finish();
+        const t = now - t0; frame(Math.min(t, end));
+        if (t < end) return requestAnimationFrame(step);
+        still.style.opacity = ''; done = true; cv.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: 'forwards' }).onfinish = () => cv.remove();
+      };
+      requestAnimationFrame(step);
+    }).catch(() => { clearTimeout(late); finish(); });
   }
 
   // ---------- medalhas ----------
@@ -152,79 +122,68 @@
   function emblem(id) {
     switch (id) {
       case 'first': return { d: dumbbell(1.18), rot: -35 };
-      case 'week1': return { d: [-31, -9, 13].map(x => rr(x, -18, 18, 36, 6)).join(''), extra: '<path class="cut" d="M-27 1l4 4 7-9M-5 1l4 4 7-9M17 1l4 4 7-9"/>' };
+      case 'week1': return { d: [-31, -9, 13].map(x => rr(x, -18, 18, 36, 6)).join(''), cut: 'M-27 1l4 4 7-9M-5 1l4 4 7-9M17 1l4 4 7-9' };
       case 'evo': return { d: [0, 1, 2].map(c => Array.from({ length: c + 1 }, (_, i) => rr(-35 + c * 25, 20 - i * 13, 20, 10, 4)).join('')).join('') + 'M-36 -2L18 -36l-9 -1 1 -7 24 1 -6 23 -7 -2 3 -8L-30 7z' };
       case 'streak4': return { text: '4', size: 56, dy: 27, d: rr(-36, -2.5, 70, 5, 2) + rr(-31, -11, 5, 22, 1.5) + rr(-23, -14, 9, 28, 3) + rr(-12, -12, 9, 24, 3) + rr(-1, -10, 9, 20, 3) + rr(10, -8, 9, 16, 3) };
-      case 'cycle': return { d: Array.from({ length: 6 }, (_, i) => arc(25, 40, i * 60 - 87, i * 60 - 33)).join('') + arc(7, 17, 0, 359.9) };
+      case 'cycle': return { d: Array.from({ length: 6 }, (_, i) => arc(25, 40, i * 60 - 87, i * 60 - 33)).join('') + 'M17 0A17 17 0 1 1 -17 0A17 17 0 1 1 17 0zM7 0A7 7 0 1 0 -7 0A7 7 0 1 0 7 0z' };
       case 'back': return { d: arc(29, 39, -55, 235) + 'M23 -41L25 -16L2 -26z' + dumbbell(.56) };
       default: { const t = id.slice(1); return { text: t, size: t.length > 2 ? 38 : 50, d: dumbbell(.5), dy: 25 }; }
     }
   }
 
-  // Relevo: sombra embaixo à direita, brilho em cima à esquerda, metal por cima.
-  function relief(e, metal, locked) {
-    const shape = (cls, fill, dx, dy, op) => `<g transform="translate(${dx} ${dy})" opacity="${op}">
-      ${e.text ? `<text y="3" text-anchor="middle" class="num" font-size="${e.size}" fill="${fill}">${e.text}</text><path transform="translate(0 ${e.dy})" d="${e.d}" fill="${fill}"/>` : `<path d="${e.d}" fill="${fill}" transform="rotate(${e.rot || 0})"/>`}</g>`;
-    if (locked) return shape('', '#05070D', 1.4, 2, .9) + shape('', '#66728F', 0, 0, 1);
-    const cut = e.extra ? e.extra.replace('class="cut"', 'fill="none" stroke="#0B1020" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" opacity=".8"') : '';
-    return shape('', '#000', 1.8, 2.4, .6) + shape('', '#fff', -.9, -1.1, .75) + shape('', `url(#mf-${metal})`, 0, 0, 1) + cut;
+  // Medalha da grade: imagem pronta (mesmo desenho e mesma luz da versão em tempo real).
+  const pic = (id, locked) => `<img class="coin-svg" src="${MED}${locked ? 'b' : 'g'}-${id}.webp" width="304" height="304" alt="" decoding="async">`;
+  const coin = (id, { locked = false, detail = false } = {}) => detail ? coin3d(id, '', true) : pic(id, locked);
+  // Medalha viva. .c-spin guarda só o ângulo (CSS ou animação); o canvas acompanha.
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const coin3d = (id, date, locked) => `<div class="c3d" data-id="${id}" data-date="${esc(date || '')}"${locked ? ' data-locked="1"' : ''}><div class="c-floor"></div><div class="c-fall"><div class="c-spin"></div><img class="c-wait" src="${MED}${locked ? 'b' : 'g'}-${id}.webp" alt=""><canvas class="c-gl" aria-hidden="true"></canvas></div></div>`;
+
+  // Sem WebGL2: as mesmas imagens, girando como cartão de duas faces.
+  function flat(c) {
+    const m = BY_ID[c.id];
+    c.spin.innerHTML = `<div class="c-face front">${pic(c.id, c.locked)}</div><div class="c-face backside ${c.locked ? 'iron' : m.metal}"><b>${m.name}</b><small>${esc(c.date || 'ainda por conquistar')}</small></div>`;
+    c.canvas.remove(); c.canvas = null;
+    const wait = c.el.querySelector('.c-wait'); if (wait) wait.remove();
+  }
+  const live = new Set(); let raf = 0, awake = 0;
+  function scan() {
+    let fresh = false;
+    document.querySelectorAll('.c3d:not([data-on])').forEach(el => {
+      el.dataset.on = '1'; fresh = true;
+      const c = { el, id: el.dataset.id, date: el.dataset.date, locked: !!el.dataset.locked, spin: el.querySelector('.c-spin'), canvas: el.querySelector('.c-gl'), floor: el.querySelector('.c-floor'), key: '', still: 0, last: 0, slow: 16, sharp: false, q: 3 };
+      live.add(c); seen.observe(el); render(c, performance.now());
+    });
+    if (fresh) wake();
+  }
+  const seen = new IntersectionObserver(() => wake(), { threshold: [0, .99] });
+  // Na tela de lado a lado: fora da moldura ou ainda entrando na horizontal, espera.
+  function waiting(el) {
+    if (el.closest('#layer')) return false;
+    const r = el.getBoundingClientRect();
+    return r.left < -2 || r.right > innerWidth + 2 || r.bottom <= 0 || r.top >= innerHeight;
+  }
+  function wake() { awake = performance.now() + 1500; if (!raf && live.size) raf = requestAnimationFrame(tick); }
+  function tick(now) {
+    raf = 0; let busy = false;
+    live.forEach(c => { if (!c.el.isConnected) live.delete(c); else if (render(c, now)) busy = true; });
+    if (live.size && (busy || now < awake)) raf = requestAnimationFrame(tick);
+  }
+  /* Girando ou parada, o mesmo desenho e a mesma resolução. Só se o aparelho não sustentar (média acima de 42 ms por quadro,
+     fora do modo de pouca energia, que trava em 33) a resolução do giro cede um pouco, nunca abaixo de 2x. */
+  function render(c, now) {
+    if (!c.canvas || !c.el.clientWidth || (!c.drawn && waiting(c.el))) return false;
+    const t = getComputedStyle(c.spin).transform, size = c.el.clientWidth, key = t + size, moving = key !== c.key;
+    if (!moving && (c.sharp || now - c.still < 90)) return !c.sharp;
+    const dpr = Math.min(3, devicePixelRatio || 1), k = moving ? Math.min(dpr, c.q) : dpr, px = Math.round(size * root.Medal3D.VIEW * k);
+    if (c.canvas.width !== px) c.canvas.width = c.canvas.height = px;
+    if (moving && c.moved) { const dt = now - c.last; if (dt < 200) c.slow = c.slow * .9 + dt * .1; if (c.slow > 42 && c.q > 2) { c.q = Math.max(2, Math.min(dpr, c.q) - .35); c.slow = 16; } }
+    const m = t === 'none' ? root.Medal3D.pose(0, 0) : root.Medal3D.fromCss(t);
+    if (!root.Medal3D.draw(c.canvas, { id: c.id, date: c.date, locked: c.locked, full: true, m })) { if (!root.Medal3D.ok) flat(c); return !!c.canvas && moving; }
+    if (!c.drawn) { c.drawn = true; const wait = c.el.querySelector('.c-wait'); if (wait) wait.remove(); }
+    c.floor.style.scale = (.25 + .75 * Math.hypot(m[0], m[2] * .2)).toFixed(3) + ' 1';
+    c.last = now; c.moved = moving; c.sharp = k === dpr; c.key = key; if (moving) c.still = now;
+    return true;
   }
 
-  // Cada letra é posicionada sozinha no arco (sem textPath nem espaçamento de letras, que o Safari corta).
-  const GLYPH = { I: .55, Í: .55, ' ': .62, M: 1.3, W: 1.3 };
-  function arcLetters(word, r, bottom, fill) {
-    const adv = [...word].map(c => (GLYPH[c] || 1) * 8.8);
-    let at = -adv.reduce((a, b) => a + b, 0) / 2;
-    return [...word].map((c, i) => {
-      const deg = (at + adv[i] / 2) / r * 180 / Math.PI;
-      at += adv[i];
-      return c === ' ' ? '' : `<text class="legend" text-anchor="middle" x="100" y="${bottom ? 100 + r : 100 - r}" transform="rotate(${(bottom ? -deg : deg).toFixed(2)} 100 100)" fill="${fill}">${c}</text>`;
-    }).join('');
-  }
-
-  function face(id, { locked = false, detail = true } = {}) {
-    const m = BY_ID[id], metal = m.metal;
-    const rim = locked ? 'url(#iron-rim)' : `url(#m-${metal})`;
-    const rimR = locked ? 'url(#iron-rim)' : `url(#mr-${metal})`;
-    const legend = detail && !locked ? arcLetters('ANILHA TREINOS', 67, false, METALS[metal][0]) + arcLetters(m.family, 73, true, METALS[metal][0]) : '';
-    return `<circle cx="100" cy="100" r="98" fill="${rim}"/>
-      <circle cx="100" cy="100" r="92.5" fill="none" stroke="#000" stroke-opacity=".32" stroke-width="6" stroke-dasharray="1.6 3.2"/>
-      <circle cx="100" cy="100" r="88" fill="${rimR}"/>
-      <circle cx="100" cy="100" r="82" fill="${rim}"/>
-      <circle cx="100" cy="100" r="78" fill="url(#en-${locked ? 'iron' : m.enamel})"/>
-      <circle cx="100" cy="100" r="78" fill="url(#grain)" opacity=".5"/>
-      <circle cx="100" cy="100" r="78" fill="none" stroke="#000" stroke-opacity=".55" stroke-width="2.5"/>
-      ${detail ? `<circle cx="100" cy="100" r="57" fill="none" stroke="${rim}" stroke-width="1.8" opacity="${locked ? .5 : .9}"/>` : ''}
-      ${legend}
-      <g transform="translate(100 100) scale(${detail ? .98 : 1.34})">${relief(emblem(id), metal, locked)}</g>
-      ${locked ? '' : `<circle cx="100" cy="100" r="78" fill="url(#gloss)"/>
-      <path d="M22 72A83 83 0 0 1 72 22" fill="none" stroke="#fff" stroke-opacity=".8" stroke-width="2.4" stroke-linecap="round"/>`}`;
-  }
-  const coin = (id, opts = {}) => `<svg class="coin-svg" viewBox="0 0 200 200" aria-hidden="true" focusable="false">${face(id, { detail: false, ...opts })}</svg>`;
-
-  function back(id, date) {
-    const m = BY_ID[id], metal = m.metal;
-    const words = m.name.split(' '), lines = words.length > 2 ? [words.slice(0, -1).join(' '), words.slice(-1)[0]] : words.length === 2 && m.name.length > 11 ? words : [m.name];
-    return `<circle cx="100" cy="100" r="98" fill="url(#m-${metal})"/>
-      <circle cx="100" cy="100" r="92.5" fill="none" stroke="#000" stroke-opacity=".32" stroke-width="6" stroke-dasharray="1.6 3.2"/>
-      <circle cx="100" cy="100" r="86" fill="url(#mr-${metal})"/><circle cx="100" cy="100" r="80" fill="url(#mf-${metal})"/>
-      <circle cx="100" cy="100" r="80" fill="url(#grain)" opacity=".7"/>
-      <circle cx="100" cy="100" r="70" fill="none" stroke="#000" stroke-opacity=".28" stroke-width="1.4"/>
-      ${lines.map((l, i) => `<text x="100" y="${(lines.length > 1 ? 82 : 92) + i * 22}" text-anchor="middle" class="engrave" font-size="${l.length > 13 ? 15 : 18}">${l}</text>`).join('')}
-      <text x="100" y="134" text-anchor="middle" class="engrave small">${date || 'ainda por conquistar'}</text>
-      <text x="100" y="62" text-anchor="middle" class="engrave small">Anilha Treinos</text>`;
-  }
-
-  // Medalha com espessura: duas faces e camadas de borda.
-  function coin3d(id, date) {
-    const metal = BY_ID[id].metal;
-    const edges = Array.from({ length: 9 }, (_, i) => `<div class="c-edge" style="transform:translateZ(${(i - 4) * 1.5}px)"><svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="98" fill="url(#${i % 2 ? 'm' : 'mr'}-${metal})"/><circle cx="100" cy="100" r="98" fill="#000" opacity=".28"/></svg></div>`).join('');
-    return `<div class="c3d" data-id="${id}"><div class="c-floor"></div><div class="c-fall"><div class="c-spin">
-      ${edges}
-      <div class="c-face front"><svg viewBox="0 0 200 200">${face(id)}</svg><span class="glare"><i class="sheen"></i></span></div>
-      <div class="c-face backside"><svg viewBox="0 0 200 200">${back(id, date)}</svg><span class="glare"><i class="sheen"></i></span></div>
-    </div></div></div>`;
-  }
-
-  root.Art = { defs, barbell, loadBar, coin, coin3d, MEDALS, BY_ID, PLATES };
+  root.Art = { defs, prepare: scan, barbell, loadBar, coin, coin3d, emblem, wake, MEDALS, BY_ID, PLATES };
 })(window);

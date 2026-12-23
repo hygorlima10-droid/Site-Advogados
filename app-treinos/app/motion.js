@@ -6,49 +6,46 @@
   const OUT = 'cubic-bezier(.23,1,.32,1)';
   const anim = (el, frames, opts) => el.animate(frames, { easing: OUT, fill: 'backwards', ...opts });
 
-  // Reflexo que atravessa a face da medalha.
-  function sweep(coin, delay) {
-    $$('.sheen', coin).forEach(r => r.animate([{ transform: 'translateX(-160%) rotate(24deg)' }, { transform: 'translateX(380%) rotate(24deg)' }], { duration: 850, delay, easing: 'cubic-bezier(.45,.05,.3,1)' }));
-  }
   function introCoin(coin) {
     if (!coin || reduced() || !coin.animate) return;
+    root.Art.wake();
     anim($('.c-spin', coin), [{ transform: 'rotateY(-200deg)' }, { transform: 'rotateY(0deg)' }], { duration: 1300, delay: 120, easing: 'cubic-bezier(.16,.8,.22,1)' });
-    sweep(coin, 700);
   }
 
   // Girar a medalha com o dedo, com inércia; parar o dedo antes de soltar não dá impulso.
   function spinner(coin) {
     let y = 0, x = 0, vy = 0, last = null, raf = 0, movedAt = 0;
-    const spin = $('.c-spin', coin), sheens = $$('.sheen', coin);
+    const spin = $('.c-spin', coin);
     const apply = () => {
       spin.style.transform = `rotateX(${x}deg) rotateY(${y}deg)`;
-      const s = (((y * 1.9) % 360) + 360) % 360 / 360 * 540 - 160;
-      sheens.forEach(r => { r.style.transform = `translateX(${s}%) rotate(24deg)`; });
     };
+    // Passos de 1/60 s conforme o tempo real: o giro dura o mesmo em qualquer taxa de quadros.
+    let clock = 0;
+    const beats = now => { const n = clock ? Math.max(1, Math.min(30, Math.round((now - clock) / 16.7))) : 1; clock = now; return n; };
     // Sempre para com uma das faces de frente.
     const rest = () => {
       const target = Math.round(y / 180) * 180;
-      const step = () => {
-        vy = (vy + (target - y) * .06) * .82; y += vy; x *= .85;
+      const step = now => {
+        for (let i = beats(now); i > 0; i--) { vy = (vy + (target - y) * .06) * .82; y += vy; x *= .85; }
         apply();
         if (Math.abs(target - y) > .3 || Math.abs(vy) > .3) raf = requestAnimationFrame(step); else { y = target; x = 0; apply(); }
       };
       raf = requestAnimationFrame(step);
     };
-    const glide = () => { vy *= .955; y += vy; apply(); if (Math.abs(vy) > 3) raf = requestAnimationFrame(glide); else rest(); };
+    const glide = now => { for (let i = beats(now); i > 0 && Math.abs(vy) > 3; i--) { vy *= .955; y += vy; } apply(); if (Math.abs(vy) > 3) raf = requestAnimationFrame(glide); else rest(); };
     coin.addEventListener('pointerdown', e => { if (last) return; cancelAnimationFrame(raf); spin.getAnimations().forEach(a => a.cancel()); last = e; vy = 0; movedAt = 0; coin.setPointerCapture(e.pointerId); });
     coin.addEventListener('pointermove', e => {
       if (!last || e.pointerId !== last.pointerId) return;
       vy = (e.clientX - last.clientX) * .8; y += vy; movedAt = e.timeStamp; x = Math.max(-28, Math.min(28, x - (e.clientY - last.clientY) * .3)); last = e; apply();
     });
-    const up = e => { if (!last || e.pointerId !== last.pointerId) return; last = null; if (e.timeStamp - movedAt > 80) vy = 0; glide(); };
+    const up = e => { if (!last || e.pointerId !== last.pointerId) return; last = null; if (e.timeStamp - movedAt > 80) vy = 0; clock = 0; glide(performance.now()); };
     coin.addEventListener('pointerup', up); coin.addEventListener('pointercancel', up);
     return { stop: () => cancelAnimationFrame(raf) };
   }
   function detail(el) {
     const coin = $('.c3d', el);
     if (!reduced()) anim(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 220 });
-    if (!coin) return null;
+    if (!coin || coin.dataset.locked) return null;   // bloqueada não gira
     if (!reduced()) anim($('.drag', el), [{ transform: 'scale(.86)' }, { transform: 'scale(1)' }], { duration: 420 });
     introCoin(coin);
     return spinner(coin);
@@ -88,6 +85,8 @@
   // Comemoração: a medalha cai girando, bate, levanta pó. Um toque pula a animação.
   function celebrate(el) {
     const coin = $('.c3d', el);
+    root.Art.wake();
+    root.Art.prepare(); // o relevo leva um instante: antes da animação, não no meio dela
     if (reduced() || !el.animate) return spinner(coin);
     const running = [];
     const run = (target, frames, opts) => running.push(anim(target, frames, { fill: 'both', ...opts }));
@@ -99,7 +98,6 @@
     run($('.c-floor', coin), [{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 480, delay: 160 });
     $$('.kicker,h2,.line,.others,.btn', el).forEach((node, i) => run(node, [{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], { duration: 400, delay: 760 + i * 140 }));
     running.push($('.beam', el).animate([{ transform: 'translateX(-160%) rotate(14deg)' }, { transform: 'translateX(340%) rotate(14deg)' }], { duration: 1100, delay: 900, easing: 'cubic-bezier(.45,.05,.3,1)' }));
-    sweep(coin, 1150);
     let hit = false;
     const impact = () => {
       if (hit || !el.isConnected) return;
@@ -110,7 +108,7 @@
       if (navigator.vibrate) navigator.vibrate(30);
     };
     const timer = setTimeout(impact, IMPACT);
-    el.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; clearTimeout(timer); hit = true; running.forEach(a => { try { a.finish(); } catch (err) { /* já terminou */ } }); }, { once: true });
+    el.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; clearTimeout(timer); hit = true; running.forEach(a => { try { if (a.playState !== 'idle') a.finish(); } catch (err) { /* já terminou */ } }); }, { once: true });
     const drag = spinner(coin);
     return { stop() { clearTimeout(timer); drag.stop(); } };
   }
@@ -147,17 +145,36 @@
   }
   const loadBar = (svg, onlyLast) => root.Art.loadBar(svg, onlyLast);
 
-  // Série concluída: o número salta e um brilho verde passa pela linha.
+  const go = (el, frames, duration, more) => { if (reduced() || !el || !el.animate) return; el.animate(frames, { duration, easing: OUT, ...more }); };
+  // Série concluída: a linha desce do botão e assenta no registro.
   function setDone(row) {
-    if (reduced() || !row || !row.animate) return;
-    anim(row, [{ backgroundColor: 'rgba(123,224,168,.38)' }, { backgroundColor: 'rgba(123,224,168,0)' }], { duration: 900, easing: 'ease-out' });
-    const n = row.querySelector('b,span');
-    if (n) anim(n, [{ transform: 'scale(.5)' }, { transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 320 });
+    go(row, [{ opacity: 0, transform: 'translateY(-24px)' }, { opacity: 1, transform: 'none' }], 260);
+    go(row, [{ backgroundColor: 'rgba(123,224,168,.34)' }, { backgroundColor: 'rgba(123,224,168,0)' }], 800);
   }
-  function nextExercise(card) {
-    if (reduced() || !card || !card.animate) return;
-    anim(card, [{ opacity: .2, transform: 'translateX(40px)' }, { opacity: 1, transform: 'none' }], { duration: 320 });
+  // Traços do topo: enchem a partir do valor anterior; o exercício que fecha dá um pulso.
+  function dashes(list, before) {
+    list.forEach((s, i) => {
+      const now = Number(s.dataset.p), was = before[i];
+      if (before.length !== list.length || now === was) return;
+      go(s, [{ transform: `scaleX(${was})` }, { transform: `scaleX(${now})` }], 300);
+      if (now === 1) go(s.parentNode, [{ transform: 'scaleY(1)' }, { transform: 'scaleY(1.8)' }, { transform: 'scaleY(1)' }], 280, { delay: 220 });
+    });
   }
+  function nextExercise(card, dir = 1) { go(card, [{ opacity: 0, transform: `translateX(${28 * dir}px)` }, { opacity: 1, transform: 'none' }], 280); }
+  // − e +: o número acompanha o sentido do toque.
+  function nudge(field, dir) {
+    if (field.getAnimations) field.getAnimations().forEach(a => a.cancel());
+    go(field, [{ opacity: .5, transform: `translateY(${dir > 0 ? 6 : -6}px)` }, { opacity: 1, transform: 'none' }], 120);
+  }
+  // O app mudou a carga: o aviso aparece e o número chama o olhar.
+  function loadChanged(box) {
+    if (!box) return;
+    go($('.active-card .note.ok', box), [{ opacity: 0 }, { opacity: 1 }], 200);
+    go($('input[name="w"]', box), [{ transform: 'scale(.9)' }, { transform: 'scale(1)' }], 200);
+  }
+  const stagger = list => list.forEach((el, i) => go(el, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], 160, { delay: 120 + i * 30, fill: 'backwards' }));
+  const tap = el => go(el, [{ transform: 'scale(.94)' }, { transform: 'scale(1)' }], 160);
+  const rise = sheet => go(sheet, [{ transform: 'translateY(100%)' }, { transform: 'none' }], 320, { easing: 'cubic-bezier(.32,.72,0,1)' });
 
-  root.Motion = { reduced, sweep, introCoin, detail, celebrate, enter, countUp, setDone, nextExercise };
+  root.Motion = { reduced, introCoin, detail, celebrate, enter, countUp, setDone, nextExercise, dashes, nudge, loadChanged, stagger, tap, rise };
 })(window);
