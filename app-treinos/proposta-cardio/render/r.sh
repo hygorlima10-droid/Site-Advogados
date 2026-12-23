@@ -1,0 +1,1 @@
+cd /tmp/claude-0/s/439090493476/scratchpad/cardio2; ../arte3d/venv/bin/python src/cronometro.py out 700 48 $1 2>&1 | grep -iE "error:|line "; ../arte3d/venv/bin/python ../arte3d/src/grade.py out/t.png 2 $(for i in ${1//,/ }; do echo out/$i.png; done)
