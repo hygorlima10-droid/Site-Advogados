@@ -1,0 +1,196 @@
+/* Persistência. Na nuvem, cada pessoa só enxerga a própria pasta data/users/<id>/.
+   Sem banco (arquivo aberto direto ou sem login), os dados ficam só neste navegador.
+   Regra central: falha de leitura nunca é tratada como "não há dados". */
+(function (root) {
+  'use strict';
+  let LS = 'anilha.v1.'; // na nuvem, ganha o id da pessoa para não misturar contas no mesmo aparelho
+  const local = {
+    get(k) { try { return JSON.parse(localStorage.getItem(LS + k)); } catch (e) { return null; } },
+    set(k, v) { try { v === null ? localStorage.removeItem(LS + k) : localStorage.setItem(LS + k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+  };
+  const timeout = (p, ms) => new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error('timeout')), ms);
+    p.then(v => { clearTimeout(t); res(v); }, e => { clearTimeout(t); rej(e); });
+  });
+  const clone = v => v === undefined || v === null ? null : JSON.parse(JSON.stringify(v));
+
+  let db = null, base = '', downloads = null, onError = () => {};
+  const queues = {};   // uma escrita por documento por vez; só o valor mais novo é enviado
+  const failed = new Map();
+
+  let offline = false;
+  const LAST = 'anilha.v1.lastUid';
+  function mode() { return offline ? 'offline' : db ? 'cloud' : 'local'; }
+
+  // Sem conexão: segue com o que este aparelho guardou da última vez. null = não há o que continuar.
+  function initOffline() {
+    let uid = null;
+    try { uid = localStorage.getItem(LAST); } catch (e) { return null; }
+    if (!uid) return null;
+    LS = 'anilha.v1.u.' + uid + '.'; db = null; offline = true;
+    const cache = local.get('cache'), active = local.get('active');
+    if (!cache || !cache.profile || !cache.plan || !active) { offline = false; return null; }
+    const sessions = (cache.sessions || []).concat((local.get('pending') || []).filter(p => !(cache.sessions || []).some(s => s.id === p.id)));
+    return { profile: cache.profile, plan: cache.plan, active, sessions, medals: cache.medals };
+  }
+
+  // A cópia desta mesma pessoa, sem mudar nada: serve só para mostrar enquanto a conta não responde.
+  function peek() {
+    const cache = local.get('cache');
+    if (!cache || !cache.profile || !cache.plan) return null;
+    const sessions = (cache.sessions || []).concat((local.get('pending') || []).filter(p => !(cache.sessions || []).some(s => s.id === p.id)));
+    return { profile: cache.profile, plan: cache.plan, sessions, active: local.get('active') };
+  }
+
+  async function init(errorHandler, localOnly, early) {
+    onError = errorHandler || onError;
+    offline = false; db = null; LS = 'anilha.v1.';
+    const claude = root.claude;
+    if (!localOnly && claude && claude.use) {
+      const [d, user, dl] = await timeout(Promise.all([claude.use('db'), claude.use('user'), claude.use('downloads')]), 20000);
+      downloads = dl;
+      const uid = user ? await timeout(Promise.resolve(user.id()), 10000) : null;
+      // Banco indisponível não é conta nova: quem decide seguir só no navegador é a pessoa.
+      if (!d || !uid) throw new Error('nodb');
+      db = d; base = 'data/users/' + uid; LS = 'anilha.v1.u.' + uid + '.';
+      try { localStorage.setItem(LAST, uid); } catch (e) { /* sem armazenamento local */ }
+    }
+    const job = load();
+    if (db && early) {
+      // Só depois de saber quem é a pessoa, e só se a conta demorar.
+      const t = setTimeout(() => { const copy = peek(); if (copy) early(copy); }, 1500);
+      job.then(() => clearTimeout(t), () => clearTimeout(t));
+    }
+    return job;
+  }
+
+  async function readDoc(name) {
+    const snap = await timeout(db.doc(base + '/' + name).get(), 12000);
+    if (!snap.exists && snap.metadata && snap.metadata.fromCache) throw new Error('unconfirmed');
+    return snap.exists ? clone(snap.data()) : null;
+  }
+  const sessionsRef = () => db.collection(base + '/log/sessions');
+
+  async function load() {
+    if (!db) return { profile: local.get('profile'), plan: local.get('plan'), active: local.get('active'), sessions: local.get('sessions') || [], medals: local.get('medals') };
+    // Falha ao ler as medalhas não trava o app: ficam desconhecidas e nada é gravado por cima.
+    const [profile, plan, active, snap, medals] = await Promise.all([
+      readDoc('profile'), readDoc('plan'), readDoc('active'),
+      timeout(sessionsRef().orderBy('date', 'desc').limit(1000).get(), 15000),
+      readDoc('medals').catch(() => undefined)
+    ]);
+    if (snap.empty && snap.metadata && snap.metadata.fromCache) throw new Error('unconfirmed');
+    const sessions = snap.docs.map(d => clone(d.data()));
+
+    // Treinos que não chegaram ao banco numa visita anterior.
+    const pending = local.get('pending') || [];
+    for (const s of pending) if (!sessions.some(x => x.id === s.id)) { sessions.push(s); saveSession(s); }
+
+    // Rascunho: vale o mais novo entre este aparelho e o banco.
+    const mine = local.get('active');
+    let draft = active && active.draft ? active.draft : null;
+    if (mine && (!active || (mine.updatedAt || 0) > (active.updatedAt || 0))) draft = mine;
+    const cleared = local.get('cleared') || 0;
+    if (draft && (sessions.some(s => s.id === draft.id) || (draft.updatedAt || 0) <= cleared)) draft = null;
+    const kept = medals === undefined ? (local.get('cache') || {}).medals : medals;
+    local.set('cache', { profile, plan, medals: kept, sessions: sessions.slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 60) });
+    return { profile, plan, active: draft, sessions, medals };
+  }
+
+  function write(path, run) {
+    const q = queues[path] || (queues[path] = { busy: null, next: null });
+    q.next = run;
+    failed.delete(path); // um valor mais novo substitui o que tinha falhado
+    if (q.busy) return q.busy;
+    q.busy = (async () => {
+      while (q.next) {
+        const job = q.next; q.next = null;
+        try {
+          try { await timeout(job(), 15000); }
+          catch (e) {
+            if (e && e.code === 'unavailable') { await new Promise(r => setTimeout(r, 900 + Math.random() * 600)); await timeout(job(), 15000); }
+            else throw e;
+          }
+          failed.delete(path);
+        } catch (e) { failed.set(path, q.next || job); q.next = null; onError(e); q.busy = null; return false; }
+      }
+      q.busy = null;
+      return true;
+    })();
+    return q.busy;
+  }
+  function retry() {
+    const jobs = [...failed.entries()]; failed.clear();
+    return Promise.all(jobs.map(([p, j]) => queues[p] && queues[p].busy ? queues[p].busy : write(p, j)));
+  }
+
+  // Cópia do que está na conta, para continuar um treino sem conexão. Atualizada antes de cada envio.
+  function keep(change) {
+    const c = local.get('cache') || { profile: null, plan: null, sessions: [] };
+    change(c);
+    c.sessions = (c.sessions || []).sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 60);
+    local.set('cache', c);
+  }
+
+  function saveDoc(name, value) {
+    const data = clone(value);
+    if (offline) return Promise.resolve(false); // sem conexão, ficha e perfil não mudam
+    if (db) keep(c => { c[name] = data; });
+    if (!db) { local.set(name, data); return Promise.resolve(true); }
+    return write(name, () => db.doc(base + '/' + name).set(data));
+  }
+  const saveProfile = p => saveDoc('profile', p);
+  const savePlan = p => saveDoc('plan', p);
+  const saveMedals = m => saveDoc('medals', m);
+  // Leitura atual, para somar com o que outro aparelho gravou. Falha se não der para confirmar.
+  async function readMedals() {
+    if (offline) throw new Error('offline');
+    return db ? readDoc('medals') : local.get('medals');
+  }
+  // O que já foi mostrado fica também neste aparelho: se a gravação falhar, não se comemora de novo.
+  const seenMedals = () => local.get('seen') || {};
+  const rememberSeen = seen => local.set('seen', Object.assign(seenMedals(), seen));
+  function saveActive(draft) {
+    const stamp = Date.now();
+    if (draft) draft.updatedAt = stamp;
+    local.set('active', clone(draft));
+    if (!draft) local.set('cleared', stamp); // para um descarte sem conexão não "ressuscitar" o rascunho do banco
+    if (!db) return Promise.resolve(true);
+    const body = { updatedAt: stamp, draft: clone(draft) };
+    return write('active', () => db.doc(base + '/active').set(body));
+  }
+  async function saveSession(session) {
+    const data = clone(session);
+    if (offline) return local.set('pending', (local.get('pending') || []).filter(s => s.id !== data.id).concat(data));
+    if (!db) {
+      const all = (local.get('sessions') || []).filter(s => s.id !== data.id);
+      all.push(data);
+      return local.set('sessions', all);
+    }
+    keep(c => { c.sessions = (c.sessions || []).filter(s => s.id !== data.id).concat(data); });
+    const pending = (local.get('pending') || []).filter(s => s.id !== data.id);
+    pending.push(data); local.set('pending', pending);
+    const done = await write('s/' + data.id, () => sessionsRef().doc(data.id).set(data));
+    if (done) local.set('pending', (local.get('pending') || []).filter(s => s.id !== data.id));
+    return done;
+  }
+  async function deleteSession(id) {
+    local.set('pending', (local.get('pending') || []).filter(s => s.id !== id));
+    if (offline) return false;
+    if (!db) return local.set('sessions', (local.get('sessions') || []).filter(s => s.id !== id));
+    keep(c => { c.sessions = (c.sessions || []).filter(s => s.id !== id); });
+    return write('s/' + id, () => sessionsRef().doc(id).delete());
+  }
+  async function deleteAll(sessions) {
+    ['profile', 'plan', 'active', 'medals', 'seen', 'sessions', 'pending', 'cache', 'cleared'].forEach(k => local.set(k, null));
+    if (!db) return true;
+    let ok = true;
+    const snap = await timeout(sessionsRef().limit(1000).get(), 15000);
+    const ids = new Set(snap.docs.map(d => d.id).concat(sessions.map(s => s.id)));
+    for (const id of ids) ok = (await write('s/' + id, () => sessionsRef().doc(id).delete())) && ok;
+    for (const name of ['profile', 'plan', 'active', 'medals']) ok = (await write(name, () => db.doc(base + '/' + name).delete())) && ok;
+    return ok;
+  }
+
+  root.Store = { init, initOffline, retry, mode, saveProfile, savePlan, saveMedals, readMedals, seenMedals, rememberSeen, saveActive, saveSession, deleteSession, deleteAll, downloads: () => downloads };
+})(window);
