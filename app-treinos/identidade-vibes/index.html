@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Vibes Gym</title>
+<meta name="claude:search" content="Protótipo da marca Vibes Gym, um app de treinos: logotipo, abertura animada, tela de login e passagem animada para a tela inicial. Fundo azul escuro com vidro, âmbar, coral e azul.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B2B36">
+<link rel="preload" href="fonts/barlow-condensed-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<div class="fundo ceu" aria-hidden="true"><i></i><i></i><i></i></div>
+<main>
+<section class="proto" id="proto">
+  <div class="lado">
+    <h1><img src="logos/a-vibracao-horizontal.svg" alt="Vibes Gym" id="titulo"></h1>
+    <p>Protótipo da abertura, do login e da passagem para a tela Hoje. Nada é enviado nem guardado.</p>
+    <div class="linha principal-l">
+      <button class="btn cheio" id="b-tudo">Ver tudo em tela cheia</button>
+    </div>
+    <div class="linha">
+      <button class="btn" data-a="abre">Abertura</button>
+      <button class="btn" data-a="passa">Login para Hoje</button>
+      <button class="btn" data-a="lenta" aria-pressed="false">Câmera lenta</button>
+    </div>
+  </div>
+  <div class="aparelho"><div class="tela" id="tela" role="region" aria-label="Protótipo do app"></div></div>
+  <div class="ajustes">
+    <fieldset><legend>Estado do login</legend><div class="seg" id="c-estado"></div></fieldset>
+    <fieldset><legend>Logo no protótipo</legend><div class="seg" id="c-logo"></div></fieldset>
+    <label class="chave"><input type="checkbox" id="b-calmo"><span>Movimento reduzido</span></label>
+    <p class="nota" id="diz" role="status"></p>
+  </div>
+</section>
+
+<section>
+  <h2>O logo</h2>
+  <p>Um V que vibra. A mesma letra aparece três vezes, como uma imagem pega em movimento: azul, coral e, na frente, o âmbar do app.</p>
+  <div class="prova" id="prova-a"></div>
+</section>
+<section>
+  <h2>A outra opção</h2>
+  <p>As iniciais num gesto só: o braço do V vira o teto do G. Mostra o nome inteiro, mas tem menos movimento e menos cor.</p>
+  <div class="prova" id="prova-b"></div>
+</section>
+<section>
+  <h2>Cores</h2>
+  <div class="paleta">
+    <div style="--c:#0B2B36"><b>Noite</b><span>#0B2B36</span></div>
+    <div style="--c:#17406B"><b>Cobalto</b><span>#17406B</span></div>
+    <div style="--c:#FFC53D;--t:#10232B"><b>Âmbar</b><span>#FFC53D</span></div>
+    <div style="--c:#FF6A4D;--t:#10232B"><b>Coral, nova</b><span>#FF6A4D</span></div>
+    <div style="--c:#4D9BFF;--t:#10232B"><b>Azul vivo, nova</b><span>#4D9BFF</span></div>
+    <div style="--c:#F4F8FB;--t:#10232B"><b>Gelo</b><span>#F4F8FB</span></div>
+  </div>
+  <p>Coral e azul vivo ficam no logo e em comemorações. Dentro do app, o âmbar continua sendo só o botão principal. A letra segue a Barlow, agora em itálico pesado no nome.</p>
+</section>
+<section>
+  <h2>O nome já é usado</h2>
+  <p><strong>Há academias e um app com o mesmo nome.</strong> Vale resolver isso antes de gastar com registro ou divulgação.</p>
+  <ul>
+    <li><a href="https://vibesgym.com/new-app/" target="_blank" rel="noopener">Vibes Gym, em Shefford (Inglaterra)</a>: academia com site vibesgym.com e app próprio para alunos.</li>
+    <li><a href="https://apps.apple.com/gb/app/vibes-gym/id1644382548" target="_blank" rel="noopener">Vibes Gym na App Store britânica</a>, categoria Saúde e fitness.</li>
+    <li><a href="https://play.google.com/store/apps/details?id=com.kahunas.io.Vibes&amp;hl=en_US" target="_blank" rel="noopener">Vibes, no Google Play</a>: app de treino da empresa Vibes Gym &amp; Studio.</li>
+    <li>No Brasil, academias “Vibe Gym” em <a href="https://www.facebook.com/people/Vibe-Gym-Catende-Academia/100063660816772/" target="_blank" rel="noopener">Catende (PE)</a> e <a href="https://www.facebook.com/academiavibegym/" target="_blank" rel="noopener">Apucarana (PR)</a>.</li>
+  </ul>
+  <p class="nota">Busca na web em 26 de dezembro de 2026. Falta consultar o INPI, os domínios e as lojas brasileiras.</p>
+</section>
+</main>
+<script src="palavra.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
