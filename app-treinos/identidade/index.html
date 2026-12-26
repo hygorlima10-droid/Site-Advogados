@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Identidade do app de treinos</title>
+<meta name="claude:search" content="Estudo de identidade visual de um app de treinos: três propostas de nome e logotipo, com abertura e tela de login animadas em protótipo. Fundo azul escuro, vidro e âmbar.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B2B36">
+<link rel="preload" href="fonts/barlow-condensed-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body data-dir="afinco">
+<div class="fundo" aria-hidden="true"><i></i><i></i><i></i></div>
+<a class="pular" href="#direcoes">Pular para as direções</a>
+
+<header class="topo">
+  <div class="topo-arte" id="arte" aria-hidden="true"></div>
+  <div>
+    <h1>O app já tem um jeito. Falta um nome.</h1>
+    <p class="lead">Três caminhos de nome e logotipo, com abertura e login animados. Minha recomendação é <strong>Afinco</strong>: a palavra em português para a dedicação que o app premia.</p>
+    <div class="linha">
+      <a class="btn principal" href="#prototipo">Ver abertura e login</a>
+      <a class="btn" href="#direcoes">Comparar os três</a>
+    </div>
+  </div>
+</header>
+
+<main>
+<section id="direcoes">
+  <h2>Três direções</h2>
+  <p>Cada uma parte de uma ideia diferente sobre treinar. Toque em uma para vê-la por inteiro; o protótipo mais abaixo acompanha a escolha.</p>
+  <div class="cartas" id="cartas" role="group" aria-label="Escolher direção"></div>
+  <article id="detalhe"></article>
+</section>
+
+<section id="prototipo">
+  <h2>Abertura e login</h2>
+  <p>Protótipo: nada é enviado nem guardado. Os meios de acesso são provisórios.</p>
+  <div class="palco">
+    <div class="controles">
+      <fieldset><legend>Direção</legend><div class="seg" id="c-dir"></div></fieldset>
+      <fieldset><legend>Estado do login</legend><div class="seg" id="c-estado"></div></fieldset>
+      <div class="linha">
+        <button class="btn" id="b-primeira">Primeira abertura</button>
+        <button class="btn" id="b-volta">Quem já entrou</button>
+      </div>
+      <label class="chave"><input type="checkbox" id="b-calmo"><span>Movimento reduzido</span></label>
+      <button class="btn" id="b-cheia">Abrir em tela cheia</button>
+      <p class="nota" id="tempo" role="status"></p>
+    </div>
+    <div class="aparelho"><div class="tela" id="tela" role="region" aria-label="Protótipo do app"></div></div>
+  </div>
+  <div class="colunas">
+    <div><h3>Primeira abertura: 1,5 segundo</h3><p>O símbolo se monta, o nome aparece e os dois sobem para o lugar que ocupam no login. É o mesmo elemento do começo ao fim. Um toque pula tudo.</p></div>
+    <div><h3>Quem já entrou: menos de meio segundo</h3><p>O símbolo surge pronto e dá lugar à tela Hoje. No app real, a abertura sai assim que a tela estiver pronta; ela nunca segura o usuário.</p></div>
+    <div><h3>Movimento reduzido</h3><p>Sem deslocamento nem balanço: o símbolo aparece parado e a tela troca por transparência. Segue o ajuste do iPhone e pode ser testado na chave acima.</p></div>
+  </div>
+</section>
+
+<section id="estudo">
+  <h2>O estudo por trás</h2>
+  <div class="colunas duas">
+    <div><h3>Essência</h3><p>O app faz a parte de pensar: monta a ficha, guarda o que foi feito e diz a próxima carga. Ao usuário cabe aparecer e fazer. A marca precisa falar dessa parte dele, a dedicação. Anilhas, cronômetro e medalhas continuam sendo o que ele ganha por ela.</p></div>
+    <div><h3>Público</h3><p>Adultos que treinam em academia, do iniciante que quer uma ficha segura ao intermediário que quer progredir sem planilha. Usam o iPhone entre uma série e outra, com pressa, suor e uma mão só.</p></div>
+  </div>
+  <h3>Princípios</h3>
+  <ul class="principios">
+    <li><strong>Esforço, não aparência.</strong> Nada de músculo, corpo perfeito ou promessa de resultado.</li>
+    <li><strong>Prêmio é prêmio.</strong> Anilha, cronômetro e medalha não entram no logo, no ícone nem no nome.</li>
+    <li><strong>Peso e matéria.</strong> A animação tem impacto e assentamento, como os objetos 3D que o app já tem.</li>
+    <li><strong>Fala de gente.</strong> Português direto, sem termo em inglês onde existe palavra nossa.</li>
+  </ul>
+
+  <h3>Paleta</h3>
+  <p>As cores do app ficam. Entra uma só, a névoa, que aparece no símbolo Vaivém e em marcações de apoio. O contraste foi calculado contra a noite.</p>
+  <div class="paleta">
+    <div style="--c:#0B2B36"><b>Noite</b><span>#0B2B36</span><span>fundo</span></div>
+    <div style="--c:#17406B"><b>Cobalto</b><span>#17406B</span><span>fundo</span></div>
+    <div style="--c:#0E4A52"><b>Petróleo</b><span>#0E4A52</span><span>fundo</span></div>
+    <div style="--c:#F4F8FB;--t:#10232B"><b>Gelo</b><span>#F4F8FB</span><span>13,9 : 1</span></div>
+    <div style="--c:#FFC53D;--t:#10232B"><b>Âmbar</b><span>#FFC53D</span><span>9,4 : 1</span></div>
+    <div style="--c:#7FA6C4;--t:#10232B"><b>Névoa (nova)</b><span>#7FA6C4</span><span>5,8 : 1</span></div>
+  </div>
+  <p>No app, o âmbar marca só a ação principal. Para o logo não disputar com ela, ele aparece na abertura, no login e em Você, nunca nas telas de treino. Em fundo claro, o logo é sempre de uma cor: âmbar sobre branco não tem contraste.</p>
+
+  <h3>Tipografia</h3>
+  <div class="tipos">
+    <div><p class="am-1">Próxima série: 40 kg</p><p class="nota">Barlow Condensed 700, títulos e números</p></div>
+    <div><p class="am-2">Você fez 12 repetições em todas as séries. Hora de subir a carga.</p><p class="nota">Barlow 400 a 600, leitura e botões</p></div>
+  </div>
+  <p>Mantive a Barlow. Ela é condensada, cabe em botão grande no telefone e já dá o tom do app. O nome é desenhado a partir dela e entregue em curvas, com um detalhe próprio em cada direção.</p>
+</section>
+
+<section id="pendencias">
+  <h2>Antes de fechar o nome</h2>
+  <ul class="principios">
+    <li><strong>INPI:</strong> buscar o nome escolhido nas classes 9 (aplicativo), 41 (treinamento) e 42 (software). Não foi feito aqui.</li>
+    <li><strong>Domínio e lojas:</strong> consultar registro.br, App Store e Google Play diretamente. Só usei busca na web, que não mostra tudo.</li>
+    <li><strong>Símbolos:</strong> pedir uma busca de marca figurativa. O desenho é original, mas não foi comparado com a base do INPI.</li>
+    <li><strong>Peças com o nome antigo:</strong> medalhas e anilhas 3D trazem “Anilha” gravado e precisam ser refeitas com o novo nome.</li>
+    <li><strong>Botões da Apple e do Google:</strong> no app final seguem as regras visuais de cada empresa.</li>
+  </ul>
+  <h3>Nomes que descartei</h3>
+  <ul class="principios">
+    <li><strong>Toada:</strong> a busca trouxe um <a href="https://github.com/BlushingMoonlight/toada" target="_blank" rel="noopener">projeto de app de treino e corrida</a> com esse nome. A página do projeto não abriu para conferência.</li>
+    <li><strong>Prumo:</strong> já é nome de <a href="https://prumopilates.com.br/" target="_blank" rel="noopener">estúdio de pilates</a>, de clínicas de fisioterapia e de um <a href="https://github.com/Gustavera7/prumo" target="_blank" rel="noopener">projeto de app de saúde</a>.</li>
+    <li><strong>Lastro:</strong> quer dizer carga extra (<a href="https://www.domyos.com.br/colete-musculacao-lastro-10-kg-id_8517611" target="_blank" rel="noopener">colete com lastro</a>), ou seja, volta ao objeto de academia. Também é o nome de uma <a href="https://startups.com.br/tag/lastro" target="_blank" rel="noopener">startup de software</a> com investimento recente.</li>
+  </ul>
+</section>
+</main>
+<script src="marcas.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
