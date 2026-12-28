@@ -17,16 +17,39 @@
   let db = null, base = '', downloads = null, onError = () => {};
   const queues = {};   // uma escrita por documento por vez; só o valor mais novo é enviado
   const failed = new Map();
+  // Envio que falhou é refeito sozinho: depois de 5 s, 15 s, 45 s e a cada 2 min, e quando a rede ou a tela voltam.
+  let again = 0, tries = 0;
+  function later() {
+    if (again || !failed.size) return;
+    again = setTimeout(() => { again = 0; tries++; retry(); }, [5000, 15000, 45000, 120000][Math.min(tries, 3)]);
+  }
+  const soon = () => { if (!failed.size) return; clearTimeout(again); again = 0; tries = 0; retry(); };
+  if (root.addEventListener) root.addEventListener('online', soon);
+  if (root.document) root.document.addEventListener('visibilitychange', () => { if (!root.document.hidden) soon(); });
 
   let offline = false;
   const LAST = 'anilha.v1.lastUid';
+  let turn = 0; // cada tentativa de abrir tem um número: a resposta atrasada de uma antiga não muda mais nada
+  const stored = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
   function mode() { return offline ? 'offline' : db ? 'cloud' : 'local'; }
+
+  // Só consulta: diz se há um treino ou um cardio deste aparelho para continuar, sem mudar de modo.
+  function copyHere() {
+    let uid = null;
+    try { uid = localStorage.getItem(LAST); } catch (e) { return null; }
+    if (!uid) return null;
+    const at = k => stored('anilha.v1.u.' + uid + '.' + k), cache = at('cache'), active = at('active'), cardio = at('cardioDraft');
+    return cache && cache.profile && cache.plan && (active || cardio) ? { active: !!active } : null;
+  }
+  // Quem usou o modo "só neste navegador" tem dados fora da pasta da conta.
+  const hasLocalOnly = () => !!(stored('anilha.v1.active') || (stored('anilha.v1.sessions') || []).length);
 
   // Sem conexão: segue com o que este aparelho guardou da última vez. null = não há o que continuar.
   function initOffline() {
     let uid = null;
     try { uid = localStorage.getItem(LAST); } catch (e) { return null; }
     if (!uid) return null;
+    turn++;
     LS = 'anilha.v1.u.' + uid + '.'; db = null; offline = true;
     const cache = local.get('cache'), active = local.get('active');
     if (!cache || !cache.profile || !cache.plan || !(active || local.get('cardioDraft'))) { offline = false; return null; }
@@ -46,17 +69,20 @@
 
   async function init(errorHandler, localOnly, early) {
     onError = errorHandler || onError;
-    offline = false; db = null; LS = 'anilha.v1.';
+    const mine = ++turn;
     const claude = root.claude;
+    // Nada muda antes de a conta responder: quem estiver sem conexão continua gravando no mesmo lugar.
     if (!localOnly && claude && claude.use) {
-      const [d, user, dl] = await timeout(Promise.all([claude.use('db'), claude.use('user'), claude.use('downloads')]), 20000);
-      downloads = dl;
-      const uid = user ? await timeout(Promise.resolve(user.id()), 10000) : null;
+      // use() é pedido uma vez por página: desistir por prazo faria perder a resposta. A tela avisa se demorar.
+      Promise.resolve(claude.use('downloads')).then(dl => { downloads = dl; }, () => {});
+      const [d, user] = await Promise.all([claude.use('db'), claude.use('user')]);
+      const uid = user ? await Promise.resolve(user.id()) : null;
+      if (mine !== turn) throw new Error('stale');
       // Banco indisponível não é conta nova: quem decide seguir só no navegador é a pessoa.
       if (!d || !uid) throw new Error('nodb');
-      db = d; base = 'data/users/' + uid; LS = 'anilha.v1.u.' + uid + '.';
+      offline = false; db = d; base = 'data/users/' + uid; LS = 'anilha.v1.u.' + uid + '.';
       try { localStorage.setItem(LAST, uid); } catch (e) { /* sem armazenamento local */ }
-    }
+    } else { offline = false; db = null; LS = 'anilha.v1.'; }
     const job = load();
     if (db && early) {
       // Só depois de saber quem é a pessoa, e só se a conta demorar.
@@ -83,6 +109,7 @@
   }
 
   async function load() {
+    const started = turn;
     if (!db) return { profile: local.get('profile'), plan: local.get('plan'), active: local.get('active'), sessions: local.get('sessions') || [], medals: local.get('medals'), cardio: { state: local.get('cardio'), log: local.get('cardioLog') || [] } };
     // Falha ao ler as medalhas não trava o app: ficam desconhecidas e nada é gravado por cima.
     const [profile, plan, active, snap, medals, cardio] = await Promise.all([
@@ -91,6 +118,7 @@
       readDoc('medals').catch(() => undefined),
       loadCardio()
     ]);
+    if (started !== turn) throw new Error('stale'); // a pessoa seguiu sem conexão enquanto a conta era lida
     if (snap.empty && snap.metadata && snap.metadata.fromCache) throw new Error('unconfirmed');
     const sessions = snap.docs.map(d => clone(d.data()));
 
@@ -104,6 +132,9 @@
     if (mine && (!active || (mine.updatedAt || 0) > (active.updatedAt || 0))) draft = mine;
     const cleared = local.get('cleared') || 0;
     if (draft && (sessions.some(s => s.id === draft.id) || (draft.updatedAt || 0) <= cleared)) draft = null;
+    if (draft) local.set('active', draft); // o treino aberto em outro aparelho também fica guardado neste
+    // O que só existe neste aparelho sobe agora, sem esperar a próxima série.
+    if (draft && draft === mine) { const body = { updatedAt: mine.updatedAt, draft: clone(mine) }; write('active', () => db.doc(base + '/active').set(body)); }
     const kept = medals === undefined ? (local.get('cache') || {}).medals : medals;
     if (cardio) for (const c of local.get('pendingCardio') || []) { if (cardio.log.some(x => x.id === c.id)) dropPending(c.id); else { cardio.log.push(c); saveCardio(c); } }
     const keptCardio = cardio || (local.get('cache') || {}).cardio;
@@ -127,9 +158,10 @@
             else throw e;
           }
           failed.delete(path);
-        } catch (e) { failed.set(path, q.next || job); q.next = null; onError(e); q.busy = null; return false; }
+        } catch (e) { failed.set(path, q.next || job); q.next = null; onError(e); q.busy = null; later(); return false; }
       }
       q.busy = null;
+      if (!failed.size) tries = 0;
       return true;
     })();
     return q.busy;
@@ -251,5 +283,5 @@
     return ok;
   }
 
-  root.Store = { init, initOffline, retry, mode, saveProfile, savePlan, saveMedals, readMedals, seenMedals, rememberSeen, saveActive, saveSession, deleteSession, saveCardio, deleteCardio, saveCardioState, readCardioState, cardioDraft, saveCardioDraft, cardioUnsaved, saveCardioUnsaved, deleteAll, downloads: () => downloads };
+  root.Store = { init, initOffline, copyHere, hasLocalOnly, retry, mode, saveProfile, savePlan, saveMedals, readMedals, seenMedals, rememberSeen, saveActive, saveSession, deleteSession, saveCardio, deleteCardio, saveCardioState, readCardioState, cardioDraft, saveCardioDraft, cardioUnsaved, saveCardioUnsaved, deleteAll, downloads: () => downloads };
 })(window);

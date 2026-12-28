@@ -188,7 +188,10 @@
     if (moving) moving.skipTransition();
     document.documentElement.dataset.vt = kind;
     swapping = true;
-    const t = moving = document.startViewTransition(() => { swapping = false; return change(); });
+    let ran = false;
+    const run = () => { if (ran) return; ran = true; swapping = false; return change(); };
+    const t = moving = document.startViewTransition(run);
+    setTimeout(run, 700); // se o navegador não chamar a troca, ela acontece assim mesmo
     const end = () => { if (moving === t) { moving = null; delete document.documentElement.dataset.vt; } done(); };
     t.finished.then(end, end); t.ready.catch(() => {});
     return t;
@@ -363,19 +366,26 @@
     const n = it.sets.length, i = Math.min(n, S.suggestion.reps.length - 1);
     const prev = it.sets[n - 1];
     const suggested = S.suggestion.weights[i];
-    // Se a carga da série anterior fugiu da meta, repete o que foi feito hoje.
-    let w = prev && (!it.pyramid || suggested === null) ? prev.w : suggested;
-    S.hint = ''; S.autoSet = null;
+    // Da segunda série em diante, o formulário repete o que foi feito na anterior. A pirâmide segue a ficha.
+    const same = prev && !it.pyramid;
+    const w = same || (prev && suggested === null) ? prev.w : suggested;
+    const r = same ? prev.r : S.suggestion.reps[i];
+    S.hint = ''; S.autoSet = null; S.offer = null;
     const adj = prev ? E.nextSet({
       item: goal, setIndex: n - 1, set: prev, step, calibrating: S.suggestion.kind === 'calibrar', raised: it.sets.some(x => x.auto === 1),
       noRaise: S.profile.screening.status !== 'ok' || a.deload || it.pain || it.pyramid || ['retorno', 'dor'].includes(S.suggestion.kind)
     }) : null;
-    if (adj) { w = adj.w; S.hint = adj.note; if (adj.dir) S.autoSet = { w: adj.w, dir: adj.dir }; }
-    S.input = { w, r: S.suggestion.reps[i], rir: null };
+    // O app sugere, a pessoa decide: a carga só muda se ela tocar em "Usar".
+    if (adj) {
+      S.hint = adj.note;
+      if (adj.w !== w) S.offer = { w: adj.w, dir: adj.dir };
+      else if (adj.dir) S.autoSet = { w: adj.w, dir: adj.dir };
+    }
+    S.input = { w, r, rir: null };
     S.prepared = { w, r: S.input.r };
     if (E.pendingStage(it, a.level)) {
       const last = it.sets[n - 1];
-      S.hint = ''; S.autoSet = null;
+      S.hint = ''; S.autoSet = null; S.offer = null;
       S.input = { w: stageWeight(it), r: Math.max(1, Math.round(last.r * (it.method === 'drop' ? 0.6 : 0.35))), rir: null };
     }
   }
@@ -820,7 +830,7 @@
 
   // ---------- backup ----------
   async function exportData() {
-    const data = JSON.stringify({ app: 'anilha', v: 1, exportedAt: new Date().toISOString(), profile: S.profile, plan: S.plan, sessions: S.sessions, medals: S.medals || undefined, cardio: window.Cardio.backup() }, null, 1);
+    const data = JSON.stringify({ app: 'anilha', v: 1, exportedAt: new Date().toISOString(), profile: S.profile, plan: S.plan, sessions: S.sessions, medals: S.medals || undefined, cardio: window.Cardio.backup(), active: S.active || undefined }, null, 1);
     if (!window.Cardio.available) toast('O backup sai sem o cardio, que está indisponível agora.', null, null, 0);
     const dl = Store.downloads();
     if (dl) {
@@ -856,12 +866,17 @@
       const ids = new Set(sessions.map(s => s.id));
       S.sessions = S.sessions.filter(s => !ids.has(s.id)).concat(sessions);
       if (S.medals) S.medals = E.mergeMedals(S.medals, raw.medals);
+      // O treino que estava aberto volta junto, sem passar por cima de um que esteja em andamento aqui.
+      const open = E.cleanActive(raw.active);
+      const restored = !S.active && open && !S.sessions.some(s => s.id === open.id);
+      if (restored) { open.minimized = true; S.active = open; S.inWorkout = false; }
       S.tab = 'hoje'; setHash(); render({ top: true });
       let ok = true;
       ok = (await Store.saveProfile(profile)) !== false && ok;
       ok = (await Store.savePlan(plan)) !== false && ok;
       for (const s of sessions) ok = (await Store.saveSession(s)) !== false && ok;
       const cardioOk = await window.Cardio.restore(raw.cardio);
+      if (restored) ok = (await Store.saveActive(S.active)) !== false && ok;
       if (ok) { await syncMedals(); await window.Cardio.award(S); render(); }
       const left = [skipped && 'as medalhas', !cardioOk && 'o cardio'].filter(Boolean).join(' e ');
       if (ok) toast(left ? 'Backup restaurado, menos ' + left + '. Restaure de novo mais tarde.' : 'Backup restaurado.', null, null, left ? 0 : 5000); else saveError();
@@ -996,6 +1011,14 @@
       const form = $app.querySelector('[data-act="log"]');
       if (form) form.scrollIntoView({ block: 'center' });
     },
+    'use-w': () => {
+      const o = S.offer;
+      if (!o) return;
+      S.input.w = S.prepared.w = o.w;
+      if (o.dir) S.autoSet = { w: o.w, dir: o.dir };
+      S.offer = null; S.hint = '';
+      render(); window.Motion.loadChanged($app.querySelector('.exercise'));
+    },
     'cancel-edit': () => { if (S.backTo !== null) return goTo(S.backTo); prepare(); render(); },
     'del-set': () => { const it = S.active.items[S.active.idx]; it.sets.splice(S.editSet, 1); if (!it.sets.some(x => x.stages)) it.techDone = false; if (!it.sets.length) it.asked = false; prepare(); saveDraft(); render(); },
     effort: () => openEffort([S.active.idx], { again: true }),
@@ -1003,6 +1026,8 @@
       const now = { ...S.input }, was = S.prepared || {};
       prepare();
       if (now.w !== was.w) S.input.w = now.w;
+      // Quem diz como a carga ficou está pedindo o ajuste: ele entra, a não ser que a carga já tenha sido mexida.
+      else if (S.offer) { S.input.w = S.prepared.w = S.offer.w; if (S.offer.dir) S.autoSet = { w: S.offer.w, dir: S.offer.dir }; S.offer = null; }
       if (now.r !== was.r) S.input.r = now.r;
       render(); window.Motion.loadChanged($app.querySelector('.exercise')); },
     'extra-set': () => { const it = S.active.items[S.active.idx]; it.planned = Math.min(6, it.planned + 1); prepare(); saveDraft(); render(); },
@@ -1207,11 +1232,24 @@
     const sessions = (copy.sessions || []).map(E.cleanSession).filter(Boolean);
     $app.innerHTML = `<main id="main" class="page">${V.loading(profile, plan, sessions, !!(copy.active && copy.active.id))}</main>`;
   }
+  let boots = 0;
   async function boot(saved, mode) {
+    const run = ++boots; // só a tentativa mais nova mexe na tela
     S.ready = false;
     const loading = () => { $app.innerHTML = '<main id="main" class="page"><p class="loading" role="status">Carregando seus treinos…</p></main>'; };
+    // Toda tentativa mostra a espera: sem ela, a tela anterior ficaria na frente sem responder.
+    if (mode !== 'offline' && !$app.querySelector('.loading')) loading();
+    // A conta pode demorar a responder. A tela avisa e continua esperando: abre sozinha quando ela chegar.
+    const slow = setTimeout(() => {
+      if (run !== boots || !$app.querySelector('.loading')) return;
+      const here = Store.copyHere();
+      actions.offline = () => { loading(); boot(saved, 'offline'); };
+      $app.innerHTML = `<main id="main" class="page full"><h1>Ainda conectando à sua conta</h1><p class="loading" role="status">O app abre sozinho assim que ela responder.</p><p>Se demorar, feche o app do Claude por completo e abra de novo. Seus dados não foram apagados.</p>${here ? btn('offline', here.active ? 'Continuar o treino deste aparelho' : 'Continuar o cardio deste aparelho', 'primary block') : ''}${btn('reload', 'Recarregar a página', 'block')}</main>`;
+      actions.reload = () => location.reload();
+    }, 20000);
     try {
       const data = mode === 'offline' ? Store.initOffline() : await Store.init(saveError, mode === 'local', showCopy);
+      if (run !== boots) return clearTimeout(slow);
       if (!data) throw new Error('offline');
       S.mode = Store.mode();
       S.profile = E.cleanProfile(data.profile);
@@ -1223,14 +1261,18 @@
       try { window.Cardio.load(data.cardio); } catch (e) { console.warn('cardio', e); window.Cardio.load(null); }
       if (S.plan && data.plan && !data.plan.cycle) persistPlan();
     } catch (e) {
+      clearTimeout(slow);
+      if (run !== boots) return;
       const nodb = e && e.message === 'nodb';
       const kept = Store.initOffline();
-      $app.innerHTML = `<main id="main" class="page full"><h1>${nodb ? 'Não foi possível acessar seus dados' : 'Não foi possível carregar'}</h1><p>Seus dados não foram apagados. Verifique a conexão e se você entrou na sua conta, e tente de novo.</p>${btn('reload', 'Tentar de novo', 'primary block')}${kept ? btn('offline', kept.active ? 'Continuar o treino deste aparelho' : 'Continuar o cardio deste aparelho', 'block') : ''}${nodb ? btn('local-only', 'Usar só neste navegador', 'quiet block') + '<p class="muted">O que for registrado assim não aparece na sua conta.</p>' : ''}</main>`;
-      actions.reload = () => { loading(); boot(saved); };
+      // Sem banco, pedir de novo na mesma página devolve a mesma resposta: só reabrir resolve.
+      $app.innerHTML = `<main id="main" class="page full"><h1>${nodb ? 'Não foi possível acessar seus dados' : 'Não foi possível carregar'}</h1><p>Seus dados não foram apagados. ${nodb ? 'Feche o app do Claude por completo e abra de novo. Se continuar, confira se você entrou na sua conta.' : 'Verifique a conexão e tente de novo.'}</p>${btn('reload', nodb ? 'Recarregar a página' : 'Tentar de novo', 'primary block')}${kept ? btn('offline', kept.active ? 'Continuar o treino deste aparelho' : 'Continuar o cardio deste aparelho', 'block') : ''}${nodb && Store.hasLocalOnly() ? btn('local-only', 'Abrir o que está salvo só neste navegador', 'quiet block') : ''}</main>`;
       actions['local-only'] = () => { loading(); boot(saved, 'local'); };
+      actions.reload = () => { if (nodb) return location.reload(); loading(); boot(saved); };
       actions.offline = () => { loading(); boot(saved, 'offline'); };
       return;
     }
+    clearTimeout(slow);
     S.ready = true;
     const h = location.hash.slice(1);
     if (TABS.includes(h)) S.tab = h;

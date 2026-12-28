@@ -272,11 +272,11 @@
         ${btn('stage-skip', done ? 'Encerrar a técnica' : 'Já cheguei ao limite', 'quiet block')}`;
     }
     const sug = S.suggestion, k = Math.min(n, sug.reps.length - 1);
-    const goal = !editing && !S.hint && sug.kind !== 'calibrar' ? `<span class="muted">Meta: ${loadText(sug.weights[k])}${sug.reps[k]}${ex.timed ? ' s' : ''}</span>` : '';
+    const goal = !editing && sug.kind !== 'calibrar' ? `<span class="muted">Meta: ${loadText(sug.weights[k])}${sug.reps[k]}${ex.timed ? ' s' : ''}</span>` : '';
     return `<div class="row between"><h2>${editing ? 'Corrigir série ' + (S.editSet + 1) : 'Série ' + (n + 1) + ' de ' + total}</h2>${goal}</div>
       ${lastTime(S)}
       ${!S.hint && !editing && sug.note ? `<p class="muted">${esc(sug.note)}</p>` : ''}
-      ${S.hint && !editing ? `<div class="note ok">${esc(S.hint)}</div>` : ''}
+      ${S.hint && !editing ? `<div class="note ok">${esc(S.hint)}${S.offer ? btn('use-w', 'Usar ' + nf.format(S.offer.w) + ' kg', 'small block', 'data-k="use-w"') : ''}</div>` : ''}
       ${sug.kind === 'calibrar' && n && !editing && !ex.timed && it.sets[n - 1].rir === null ? `<div class="feel" role="group" aria-label="Como ficou a carga da série anterior"><span class="muted">A carga ficou</span>${[[4, 'Leve'], [it.rir, 'Certa'], [0, 'Pesada']].map(([v, l]) => btn('load-feel', l, 'small', `data-v="${v}"`)).join('')}</div>` : ''}
       <div class="steppers">${bodyweight ? '' : step('w', 'carga', d.w, 'kg' + perHand)}${step('r', ex.timed ? 'segundos' : 'repetições', d.r, ex.timed ? 'segundos' : ex.uni ? 'reps de cada lado' : 'repetições')}</div>
       ${btn('log', editing ? 'Salvar correção' : 'Concluir série', 'primary block big-btn')}
